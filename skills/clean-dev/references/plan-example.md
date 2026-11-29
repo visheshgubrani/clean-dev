@@ -1,32 +1,26 @@
-# Plan example: one phase from spec to close
+# Plan examples
 
-This file follows one phase through its life. Use it to calibrate how much a plan says, and where each fact ends up.
+Use these to calibrate how much a plan says, and where each fact ends up. The first follows one phase from spec to close; the second is a fix plan.
 
-**The phase:** staff of a small shop can refund a captured order, in full or in part. The checkout spec already exists.
+## A phase: refunds
 
-## 1. The spec before the phase (excerpt)
+Staff of a small shop can refund a captured order, in full or in part. The checkout spec already exists:
 
 ```markdown
-# Checkout
-
-Covers: cart → order → capture, for buyers and staff. Code: `src/checkout/`, `src/payments/`.
-
-## Rules
 - R1 A zero-total order is rejected → 422 `empty_order`.
 - R2 An order is captured at most once; a repeated capture returns the first result.
 - R6 Captured orders can't change; staff cancel them instead.
 ```
 
-## 2. The plan
+### The plan (about 450 words)
 
 ````markdown
 # P07 Refunds
 
-Format: 4
+Format: 5
 Kind: feature
-Approved: 2026-11-12 all
+Approved: pending
 Depends on: P05
-Touches: `src/payments/`, `src/staff/orders/`, `db/migrations/`, `openapi.yaml`
 Read: checkout, D012, I02
 
 ## Goal
@@ -68,7 +62,7 @@ Owners: refund rules → `src/payments/refunds.ts` (new); money math stays in `s
   Done when: C4 holds; the migration is tested against old-shape rows.
 - [ ] P07-T02 Add the refund endpoint
   Done when: C1–C3 and C5 hold, including a two-request race test and a provider-timeout test.
-  Checkpoint: first route on the new lock; review it before the UI builds on it.
+  Checkpoint: first route on the new lock; later tasks copy it.
 - [ ] P07-T03 Add refunds to the staff order page
   Done when: staff can refund from the order page; loading, error, and partial-refund states render.
 
@@ -81,9 +75,16 @@ Manual:
 ## Log
 ````
 
-The plan is about 70 lines. The planner also added D012 to DECISIONS as `proposed (P07)` and committed both as `P07 Plan`.
+The planner also adds D012 to DECISIONS as `proposed (P07)` and commits both as `P07 Plan`. After the user says "approve P07", a `P07 Approve` commit sets `Approved: 2026-11-12 all` and the ROADMAP row to `approved`.
 
-## 3. A task commit
+### What the planner left to the builder
+
+- the refund module's internals: helper names, the lock helper, how the amount is parsed;
+- the migration's columns beyond the seam, its indexes, and the status values;
+- the UI component structure and its copy;
+- test inputs, fakes, and patch targets.
+
+### A task commit
 
 ```
 P07-T02 Add the refund endpoint
@@ -96,53 +97,70 @@ Choices: amount parsed in the route schema; reused `withTx` from src/db
 Follow-up: `src/admin/format.ts` has a second cents formatter (outside Touches)
 ```
 
-## 4. The Log after review and close
+### The Log after review and close
 
 ```markdown
-## Log
-
 ### P07-T02 · cleared · 2026-11-13
 Checkpoint: lock and timeout handling match the Design.
 
 ### Ready for review · 2026-11-14
-Full check → pass. Auto acceptance → pass. Docs check → pass. Phase diff → clean.
+Full check → pass. Auto acceptance → pass. Docs check → 0 errors.
+Phase diff: `src/payments/refunds.ts` grew to 410 lines, one responsibility (refund rules), left whole.
 
 ### Review 1 · 2026-11-14
 - `src/staff/orders/refund.tsx` `RefundForm` — a 422 leaves the button spinning — show the error state → P07-T04
 - `src/payments/refunds.ts` `fmtRefund` — duplicates `formatMoney` in `src/lib/money.ts` — use the owner → fixed
-- unrelated: no CSV export of refunds → backlog
+- no CSV export of refunds — new scope → backlog
 
 ### Ready for review · 2026-11-14
 Full check → pass. P07-T04 only.
 
 ### Outcome · 2026-11-15
-Delivered: staff refunds, full and partial. Verified P07-T04.
+Delivered: staff refunds, full and partial.
 Specs: checkout R6 changed, R9 added.
+Fix verified: P07-T04
 Manual: pending: half refund on the provider's test account
 Backlog: +2
 ```
 
-There was one review, one fix task, and a check of only that task's commit. The Follow-up trailer and the CSV finding became the 2 backlog lines.
+- **Commits:** the review was its own commit (`P07 Review 1`), by a session that didn't build the phase. One fix task followed, and only its commit was checked.
+- **Specs:** `checkout` R6 was rewritten and R9 added for the idempotency rule. The sequence diagram replaced the old flow. C3–C5 stayed in the plan, because their tests enforce them.
+- **Next:** the next phase that touches checkout cites `checkout R6`, and never reads P07.
+- **Manual check:** when the user runs it, a `### Manual · <date>` entry and a `P07 Done` commit finish the phase.
 
-## 5. The spec after close
+## A fix plan (about 150 words)
 
-```markdown
-- R6 Staff may refund a captured order, in full or in part; refunds never exceed captured minus earlier refunds → 422 `refund_exceeds_capture` (D012).
-- R9 A repeated `Idempotency-Key` on a refund returns the first refund and moves no money.
-```
+````markdown
+# P08 Late check-ins on the calendar
 
-The sequence diagram moved into the spec's Flow section. C3–C5 stayed in the plan: the race test and the timeout test enforce them, and I02 already states the lock order. The next phase that touches checkout cites `checkout R6` and never reads P07.
+Format: 5
+Kind: fix
+Approved: pending
+Depends on: P03
 
-## What the planner left to the builder
+## Goal
+A check-in made late in the evening shows on that day in the calendar.
 
-- the refund module's internals: helper names, the lock helper, how the amount is parsed;
-- the migration's column details beyond the seam, the indexes, and the status values;
-- the UI component structure and its copy;
-- test inputs, fakes, and patch targets.
+## Bug
+Repro:
+1. Check in at 23:30 local time, then open the habit page.
+Expected: today's cell is checked.
+Actual: tomorrow's cell is checked until midnight UTC.
+Cause: unknown — diagnose within `src/streaks.ts`; collect the day string each step produces.
 
-## What the planner kept
+## Requirements
+C1. [streaks R2] The calendar marks the check-in's own local day, at any hour.
+streaks R1 keeps holding.
 
-- compatibility (C4), failure semantics (C3, C5), and the secret-handling rule;
-- the one contract other code depends on (the route) and the persisted shape;
-- choices with a real rejected alternative, and the one checkpoint;
-- the task order: data, then the route, then the UI.
+## Tasks
+- [ ] P08-T01 Mark late check-ins on their own day
+  Done when: C1 holds in a 23:30-local test that fails before the fix.
+
+## Acceptance
+Auto:
+- `pnpm vitest run tests/streaks.test.ts` → pass
+
+## Log
+````
+
+There is no Design section, because no contract changes. The light review reads the one commit and closes.

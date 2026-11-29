@@ -1,12 +1,16 @@
 """Tests for skills/clean-dev/scripts/check_docs.py.
 
 Each case copies the good fixture, applies one mutation, and expects one message.
-The good fixture: P01 is a frozen v2 plan (done), P02 a v4 plan (built, reviewed),
-P03 a v4 plan in progress that cites the streaks spec, P04 an outline.
+The good fixture: P01 is a frozen v2 plan (done) and P02 a v4 plan (built, reviewed,
+manual checks pending), both in milestone 1, whose exit passed. Milestone 2 holds P03, a v5
+plan in progress that cites the streaks spec; P04, a v5 research plan with a Result; and
+P05, a v5 fix plan awaiting approval. ROADMAP has one unnumbered outline, and TARGET.md
+one section for P03 and one for unplanned work.
 Run: python3 -m unittest discover -s tests
 """
 import io
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,6 +25,9 @@ GOOD = REPO / "tests" / "fixtures" / "good"
 OLD = "docs/plans/P01-habit-logging.md"
 BUILT = "docs/plans/P02-streak-calendar.md"
 PLAN = "docs/plans/P03-daily-reminders.md"
+STUDY = "docs/plans/P04-reminder-timing-study.md"
+FIX = "docs/plans/P05-late-check-in-calendar-fix.md"
+TARGET = "docs/TARGET.md"
 ROADMAP = "docs/ROADMAP.md"
 ARCH = "docs/ARCHITECTURE.md"
 SPEC = "docs/specs/streaks.md"
@@ -64,7 +71,8 @@ class CheckDocsTest(unittest.TestCase):
     def test_good_fixture_is_clean(self):
         self.assertClean()
         self.assertEqual(check_docs.lint(self.root).summary,
-                         ["P01 done 3/3 tasks", "P02 built 4/4 tasks", "P03 approved 1/3 tasks", "P04 planned"])
+                         ["P01 done 3/3 tasks", "P02 built 4/4 tasks, manual checks pending",
+                          "P03 approved 1/3 tasks", "P04 approved 1/2 tasks", "P05 planned 0/1 tasks"])
 
     def test_old_logs_are_ignored(self):
         (self.root / "docs/logs/P09-orphan.md").write_text("# P09 log\n\n## Whatever\n")
@@ -101,7 +109,7 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("P03 has status 'in progress'")
 
     def test_lettered_phase_id(self):
-        self.replace(ROADMAP, "| P04 |", "| P03a |")
+        self.replace(ROADMAP, "| P05 |", "| P03a |")
         self.assertError("bad phase ID 'P03a'")
 
     def test_plan_not_in_roadmap(self):
@@ -111,8 +119,8 @@ class CheckDocsTest(unittest.TestCase):
     def test_archived_plan_link_allowed_for_done(self):
         archive = self.root / "docs/archive/phases"
         archive.mkdir(parents=True)
-        (archive / "04-summary.md").write_text("# old\n")
-        self.replace(ROADMAP, "| P04 | Weekly summary | planned | — |", "| P04 | Weekly summary | done | [plan](archive/phases/04-summary.md) |")
+        (archive / "06-summary.md").write_text("# old\n")
+        self.append(ROADMAP, "| P06 | Weekly summary | done | [plan](archive/phases/06-summary.md) |\n")
         self.assertEqual(check_docs.lint(self.root).errors, [])
 
     # Plans: shared checks
@@ -139,8 +147,8 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("P02 is built but 1 task(s) are unchecked")
 
     def test_unknown_format(self):
-        self.replace(PLAN, "Format: 4", "Format: 5")
-        self.assertError("unknown 'Format: 5'")
+        self.replace(PLAN, "Format: 5", "Format: 6")
+        self.assertError("unknown 'Format: 6'")
 
     # Plans: frozen history
 
@@ -195,15 +203,19 @@ class CheckDocsTest(unittest.TestCase):
 
     def test_v4_needs_kind(self):
         self.replace(PLAN, "Kind: feature\n", "")
-        self.assertError("needs 'Kind: feature' or 'Kind: fix'")
+        self.assertError("needs 'Kind: feature | fix | research'")
 
     def test_v4_needs_depends_on(self):
         self.replace(PLAN, "Depends on: P02\n", "")
         self.assertError("needs a 'Depends on:' line")
 
     def test_v4_needs_touches(self):
-        self.replace(PLAN, "Touches: `src/reminders.ts` (new), `src/routes.ts`, `src/db/`\n", "")
+        self.replace(BUILT, "Touches: `src/streaks.ts` (new), `src/routes.ts`, `src/views/`\n", "")
         self.assertError("needs a 'Touches:' line")
+
+    def test_v5_touches_is_optional(self):
+        self.replace(PLAN, "Touches: `src/reminders.ts` (new), `src/routes.ts`, `src/db/`\n", "")
+        self.assertClean()
 
     def test_v4_needs_log(self):
         path = self.root / PLAN
@@ -212,7 +224,7 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("missing section '## Log'")
 
     def test_v4_oversized_plan_warning(self):
-        self.replace(PLAN, "\n## Tasks", "".join(f"- note {n}\n" for n in range(220)) + "\n## Tasks")
+        self.replace(BUILT, "\n## Tasks", "".join(f"- note {n}\n" for n in range(220)) + "\n## Tasks")
         self.assertWarning("lines above the Log; keep plans near 200")
 
     def test_v4_log_does_not_count_toward_size(self):
@@ -237,9 +249,13 @@ class CheckDocsTest(unittest.TestCase):
         self.append(PLAN, "\n### P03-T09 · blocked · 2026-11-01\nQuestion: x\n")
         self.assertError("log entry for unknown task P03-T09")
 
-    def test_log_entry_too_long(self):
-        self.append(PLAN, "\n### Changed · 2026-11-01\n" + "".join(f"line {n}\n" for n in range(9)))
+    def test_v4_log_entry_too_long(self):
+        self.append(BUILT, "\n### Changed · 2026-11-01\n" + "".join(f"line {n}\n" for n in range(9)))
         self.assertWarning("log entry 'Changed · 2026-11-01' is over 8 lines")
+
+    def test_v5_log_entry_over_word_budget(self):
+        self.append(PLAN, "\n### Changed · 2026-11-01\n" + "word " * 81 + "\n")
+        self.assertWarning("log entry 'Changed · 2026-11-01' is over 80 words")
 
     def test_log_must_be_last(self):
         self.append(PLAN, "\n## Notes\nx\n")
@@ -313,8 +329,8 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("filename must be a kebab-case area name")
 
     def test_spec_oversized(self):
-        self.append(SPEC, "".join(f"note {n}\n" for n in range(150)))
-        self.assertWarning("split the area")
+        self.append(SPEC, "".join(f"note number {n} about streaks\n" for n in range(260)))
+        self.assertWarning("split a sub-area out past 1200")
 
     def test_spec_status_warning(self):
         self.replace(SPEC, "# Streaks\n", "# Streaks\n\nStatus: draft\n")
@@ -353,8 +369,12 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("cites I07, which is not in docs/ARCHITECTURE.md invariants")
 
     def test_tag_names_unknown_spec(self):
+        self.replace(PLAN, "[streaks new]", "[reminders R1]")
+        self.assertError("[reminders R1] names no spec docs/specs/reminders.md")
+
+    def test_new_area_tag_creates_its_spec_at_close(self):
         self.replace(PLAN, "[streaks new]", "[reminders new]")
-        self.assertError("[reminders new] names no spec docs/specs/reminders.md")
+        self.assertEqual(check_docs.lint(self.root).errors, [])
 
     def test_tag_names_unknown_rule(self):
         self.replace(PLAN, "[streaks new]", "[streaks R9]")
@@ -376,9 +396,221 @@ class CheckDocsTest(unittest.TestCase):
         self.replace(BUILT, "[streaks new] An unknown", "[streaks R9] An unknown")
         self.assertClean()
 
+    # v5: AGENTS.md
+
+    def test_agents_needs_workflow_block(self):
+        self.replace("AGENTS.md", "## Workflow\nEvery change follows the clean-dev skill", "## Process\nEvery change follows the clean-dev skill")
+        self.assertError("needs the '## Workflow' block naming clean-dev")
+
+    def test_agents_over_word_budget(self):
+        self.append("AGENTS.md", "".join(f"- Rule {n}: keep the habit tracker simple and fast\n" for n in range(90)))
+        self.assertWarning("words; keep it to 700")
+
+    def test_agents_long_line(self):
+        self.append("AGENTS.md", "- Research: `pnpm study " + "--flag value " * 25 + "`\n")
+        self.assertWarning("1 line(s) over 250 characters")
+
+    def test_agents_owner_list_is_a_module_index(self):
+        extra = "".join(f"- Concern {n}: `src/dates.ts`\n" for n in range(14))
+        self.replace("AGENTS.md", "- Dates/time: `src/dates.ts`\n", "- Dates/time: `src/dates.ts`\n" + extra)
+        self.assertWarning("'Where things live' has 17 bullets")
+
+    def test_agents_owner_line_with_many_paths(self):
+        self.replace("AGENTS.md", "- Dates/time: `src/dates.ts`", "- Dates/time: `src/dates.ts`, `src/env.ts`, `src/streaks.ts`")
+        self.assertWarning("1 owner line(s) name more than 2 paths")
+
+    def test_pointer_file_must_name_agents(self):
+        (self.root / "CLAUDE.md").write_text("# Notes\nBe careful.\n")
+        self.assertWarning("CLAUDE.md: should point at AGENTS.md")
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n")
+        self.assertClean()
+
+    # v5: ARCHITECTURE and specs
+
+    def test_imports_flow_needs_enforcement(self):
+        self.replace(ARCH, " Enforced by `tests/architecture.test.ts`.", "")
+        self.assertWarning("the 'Imports flow:' line names no check")
+
+    def test_architecture_over_word_budget(self):
+        self.append(ARCH, "".join(f"Note {n} about how the routes, queries, and streak code fit together.\n" for n in range(120)))
+        self.assertWarning("words; keep it near 1500")
+
+    def test_spec_rule_over_word_budget(self):
+        self.replace(SPEC, "- R3 An unknown habit id → 404 `habit_not_found`.", "- R3 An unknown habit id → 404 `habit_not_found`" + " and more" * 30 + ".")
+        self.assertWarning("1 rule(s) over 60 words; split each into smaller rules: R3 (69)")
+
+    def test_spec_too_many_diagrams(self):
+        self.append(SPEC, "\n## Flow\n" + "```mermaid\nflowchart LR\n  a --> b\n```\n" * 3)
+        self.assertWarning("3 diagrams; keep one per flow")
+
+    def test_mermaid_does_not_count_toward_words(self):
+        self.append(SPEC, "\n## Flow\n```mermaid\nflowchart LR\n" + "  a --> b\n" * 500 + "```\n")
+        self.assertClean()
+
+    # v5: ROADMAP
+
+    def test_numbered_outline_without_plan(self):
+        self.append(ROADMAP, "| P06 | Weekly summary | planned | — |\n")
+        self.assertWarning("P06 is numbered but has no plan")
+
+    def test_dropped_phase_needs_no_plan(self):
+        self.append(ROADMAP, "| P06 | Weekly email (dropped: no email) | dropped | — |\n")
+        self.assertClean()
+
+    def test_later_milestone_started_before_exit(self):
+        self.replace(ROADMAP, "Exit result: passed 2026-10-30", "Exit result: pending")
+        self.assertWarning("Milestone 2 has P03, P04 under way while Milestone 1's exit is pending")
+
+    def test_milestone_without_exit_result_counts_as_pending(self):
+        self.replace(ROADMAP, "Exit result: passed 2026-10-30\n", "")
+        self.assertWarning("Milestone 1's exit is pending")
+
+    # v5: plans
+
+    def test_decimal_task_id(self):
+        self.replace(PLAN, "- [ ] P03-T03 Add", "- [ ] P03-T02.1 Add")
+        self.assertError("task ID P03-T02.1: number tasks T01, T02")
+
+    def test_lettered_task_id(self):
+        self.replace(PLAN, "- [ ] P03-T03 Add", "- [ ] P03-T02b Add")
+        self.assertError("task ID P03-T02b")
+
+    def test_research_needs_question(self):
+        self.replace(STUDY, "## Question\n", "## Notes\n")
+        self.assertError("P04-reminder-timing-study.md: missing section '## Question'")
+
+    def test_v4_has_no_research_kind(self):
+        self.replace(STUDY, "Format: 5", "Format: 4")
+        self.assertError("needs 'Kind: feature | fix'")
+
+    def test_track_heading(self):
+        self.replace(PLAN, "\n## Tasks", "\n### Track B — the form\n\n## Tasks")
+        self.assertWarning("not sub-units")
+
+    def test_milestone_approval(self):
+        self.replace(PLAN, "Approved: 2026-10-30 T01–T02", "Approved: 2026-10-30 milestone 2")
+        self.assertClean()
+
+    def test_milestone_approval_needs_the_milestone(self):
+        self.replace(PLAN, "Approved: 2026-10-30 T01–T02", "Approved: 2026-10-30 milestone 3")
+        self.assertError("approved as part of milestone 3, which ROADMAP doesn't have")
+
+    def test_milestone_approval_must_match_the_row(self):
+        self.replace(PLAN, "Approved: 2026-10-30 T01–T02", "Approved: 2026-10-30 milestone 1")
+        self.assertError("approved as part of milestone 1, but ROADMAP lists P03 elsewhere")
+
+    # v5: budgets for plans not built yet
+
+    def test_plan_over_word_budget(self):
+        self.replace(PLAN, "\n## Requirements", "\n" + "The banner explains itself clearly. " * 200 + "\n\n## Requirements")
+        self.assertWarning("words above the Log; aim near 500")
+
+    def test_budgets_skip_built_plans(self):
+        self.replace(BUILT, "\n## Requirements", "\n" + "The calendar explains itself clearly. " * 300 + "\n\n## Requirements")
+        self.assertClean()
+
+    def test_requirement_over_word_budget(self):
+        self.replace(PLAN, "C4. Saving the same time twice leaves one reminder.", "C4. Saving the same time twice leaves one reminder" + " and more" * 30 + ".")
+        self.assertWarning("C4 is 69 words")
+
+    def test_read_lists_too_much(self):
+        self.replace(PLAN, "Read: streaks, D002, I01", "Read: streaks, D001, D002, I01, `src/routes.ts`, `src/db/`, `src/env.ts`")
+        self.assertWarning("Read: lists 7 items")
+
+    def test_task_title_over_word_budget(self):
+        self.replace(PLAN, "- [ ] P03-T03 Add the reminder settings form", "- [ ] P03-T03 Add the reminder settings form, the validation, the toast, and the settings page")
+        self.assertWarning("P03-T03 title is 13 words")
+
+    def test_task_assigns_record_edits(self):
+        self.replace(PLAN, "  Done when: the form saves through the endpoint", "  Done when: docs/specs/streaks.md and DECISIONS are updated; the form saves through the endpoint")
+        self.assertWarning("P03-T03 assigns record edits")
+
+    def test_fix_plan_over_budget(self):
+        extra = "".join(f"- [ ] P05-T0{n} Fix more\n  Done when: x\n" for n in range(2, 6))
+        self.replace(FIX, "\n## Acceptance", f"{extra}\n## Acceptance")
+        self.assertWarning("a fix plan is 3 tasks and 400 words or fewer")
+
+    # v5: the Log
+
+    def test_review_line_needs_a_route(self):
+        self.append(PLAN, "\n### Review 1 · 2026-11-02\n- `src/reminders.ts` `due` — misses DST — use the dates owner\n")
+        self.assertError("review line needs one route")
+
+    def test_review_line_routes_to_unknown_task(self):
+        self.append(PLAN, "\n### Review 1 · 2026-11-02\n- `src/reminders.ts` `due` — misses DST — fix it → P04-T03\n")
+        self.assertError("routes to P04-T03, which is not a task of P03")
+
+    def test_review_routes_are_accepted(self):
+        self.append(PLAN, "\n### Review 1 · 2026-11-02\n- `a` — b — c → fixed\n- `a` — b — c → P03-T03\n- `a` — b — c → backlog\n- `a` — b — c -> user\n")
+        self.assertClean()
+
+    def test_review_without_findings_says_so(self):
+        self.append(PLAN, "\n### Review 1 · 2026-11-02\nLooked fine.\n")
+        self.assertWarning("lists no findings; write 'No findings.'")
+
+    def finish_study(self, outcome):
+        self.replace(STUDY, "- [ ] P04-T02", "- [x] P04-T02")
+        self.append(STUDY, "\n### Ready for review · 2026-11-04\nFull check → pass.\n\n### Review 1 · 2026-11-04\nNo findings.\n"
+                    f"\n### Outcome · 2026-11-04\n{outcome}\n")
+        self.replace(ROADMAP, "| P04 | Reminder timing study | approved |", "| P04 | Reminder timing study | done |")
+
+    def test_outcome_needs_delivered_and_manual(self):
+        self.finish_study("Shipped it.")
+        self.assertError("the Outcome needs a 'Delivered:' line")
+        self.assertError("the Outcome needs 'Manual: none | passed")
+
+    def test_done_with_manual_pending(self):
+        self.finish_study("Delivered: a default of 19:00.\nManual: pending: a week of real reminders")
+        self.assertError("P04 is done but its manual checks are pending")
+        self.append(STUDY, "\n### Manual · 2026-11-11\nA week of real reminders → passed.\n")
+        self.assertEqual(check_docs.lint(self.root).errors, [])
+
+    def test_result_entry_needs_a_known_task(self):
+        self.append(STUDY, "\n### P04-T07 · result · 2026-11-03\n20:00 → 58%.\n")
+        self.assertError("log entry for unknown task P04-T07")
+
+    # v5: DECISIONS
+
+    def test_proposed_decision_over_word_budget(self):
+        self.replace(DECISIONS, "Consequence: Reminders pause while the server is down.", "Consequence: Reminders pause while the server is down" + " and more" * 60 + ".")
+        self.assertWarning("D002 is 1")
+
+    def test_revisit_when_names_a_phase(self):
+        self.replace(DECISIONS, "Revisit when: more than one server process runs.", "Revisit when: P06 starts.")
+        self.assertWarning("D002 'Revisit when:' names a phase")
+
+    def test_decision_proposed_for_unplanned_phase(self):
+        self.append(DECISIONS, "\n## D003 Weekly page as HTML — proposed (P09)\nContext: x\nDecision: y\nRejected: z — w\n")
+        self.assertWarning("D003 is proposed for P09, which has no plan")
+
+    # v5: TARGET.md, trackers, and IDs in source
+
+    def test_target_section_built_must_go(self):
+        self.replace(TARGET, "## Reminders (P03)", "## Calendar (P02)")
+        self.assertError("section 'Calendar (P02)' was built by P02")
+
+    def test_target_section_partly_built(self):
+        self.replace(TARGET, "## Reminders (P03)", "## Reminders (P02, P03)")
+        self.assertWarning("trim what P02 built")
+
+    def test_target_row_for_built_phase(self):
+        self.append(TARGET, "\n## Port from legacy\n| Legacy | Lands in | Phase |\n| --- | --- | --- |\n| `old/streak.js` | `src/streaks.ts` | P02 |\n")
+        self.assertWarning("a row for P02, which is built; delete it")
+
+    def test_stray_tracker_file(self):
+        (self.root / "docs/known-gaps.md").write_text("# Known gaps\n- x\n")
+        self.assertWarning("known-gaps.md: a separate list of open work drifts")
+
+    def test_ids_in_source(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        (self.root / "src/reminders.ts").write_text("// per D002, see P03-T02\nexport const x = 1\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        self.assertWarning("1 source lines carry plan, decision, or milestone IDs")
+
     def test_exit_code(self):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(check_docs.main(["x", str(self.root)]), 0)
+            self.assertIn("clean-dev check_docs v5", sys.stdout.getvalue())
             (self.root / "AGENTS.md").unlink()
             self.assertEqual(check_docs.main(["x", str(self.root)]), 1)
 

@@ -8,7 +8,7 @@ flowchart LR
   browser[Browser] --> routes[Hono routes] --> queries[Queries] --> db[(SQLite)]
 ```
 
-Imports flow: `src/routes.ts` → `src/streaks.ts` and `src/db/queries.ts`; nothing imports `src/routes.ts`.
+Imports flow: `src/routes.ts` → `src/streaks.ts` and `src/db/queries.ts`; nothing imports `src/routes.ts`. Enforced by `tests/architecture.test.ts`.
 
 ## Modules
 | Path | Owns |

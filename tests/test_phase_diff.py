@@ -95,5 +95,180 @@ class PhaseDiffTest(unittest.TestCase):
         self.assertIn("New names already defined elsewhere", out.getvalue())
 
 
+PLAN5 = """# P02 Refund emails
+
+Format: 5
+Kind: feature
+Approved: pending
+Depends on: none
+Touches: `src/mail/*.ts`
+
+## Tasks
+- [ ] P02-T01 Send the `refund` email
+  Done when: x
+- [ ] P02-T02 Add the email preview
+  Done when: x
+
+## Log
+"""
+
+
+class PhaseDiffV5Test(unittest.TestCase):
+    """Ownership, size, growth, and similar bodies, each against a fresh repo."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.when = 1_800_000_000
+        self.git("init", "-q")
+        self.write("src/lib/hash.ts",
+                   "export function hashToken(token: string) {\n"
+                   "  const digest = createHash('sha256').update(token).digest('hex')\n"
+                   "  return digest.slice(0, 32)\n}\n")
+        self.write("docs/plans/P02-refund-emails.md", PLAN5)
+        self.commit("P02 Plan")
+        self.edit_plan("Approved: pending", "Approved: 2026-11-01 all")
+        self.commit("P02 Approve")
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", *args], cwd=self.root, check=True, capture_output=True)
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def edit_plan(self, old, new):
+        path = self.root / "docs/plans/P02-refund-emails.md"
+        text = path.read_text()
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1))
+
+    def log(self, entry):
+        with (self.root / "docs/plans/P02-refund-emails.md").open("a") as f:
+            f.write(entry)
+
+    def commit(self, message, seconds=3600):
+        self.when += seconds
+        stamp = f"@{self.when} +0000"
+        self.git("add", "-A")
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "-q", "-m", message],
+                       cwd=self.root, check=True, capture_output=True,
+                       env={**__import__("os").environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp})
+
+    def task(self, files, message="P02-T01 Send the refund email\n\nCheck: vitest → 2 passed"):
+        for rel, text in files.items():
+            self.write(rel, text)
+        self.edit_plan("- [ ] P02-T01", "- [x] P02-T01")
+        self.commit(message)
+
+    def data(self):
+        return phase_diff.collect(self.root, "P02")
+
+    def test_clean_phase(self):
+        self.task({"src/mail/refund.ts": "export function sendRefund(id: string) {\n  return id\n}\n"})
+        data = self.data()
+        self.assertEqual(data["ownership"], [])
+        self.assertEqual(data["task_issues"], [])  # backticks in the plan title don't count
+        self.assertEqual(data["outside_touches"], [])  # Touches: globs match
+        self.assertEqual(data["size"], [])
+        self.assertEqual(data["similar"], [])
+
+    def test_plan_committed_already_approved(self):
+        self.write("docs/plans/P03-later.md", PLAN5.replace("P02", "P03").replace("Approved: pending", "Approved: 2026-11-01 all"))
+        self.commit("P03 Plan")
+        self.write("src/mail/later.ts", "export const later = 1\n")
+        self.git("add", "-A")
+        self.commit("P03-T01 Send the refund email\n\nCheck: x")
+        issues = phase_diff.collect(self.root, "P03")["ownership"]
+        self.assertTrue(any("committed already approved" in i for i in issues), issues)
+
+    def test_task_commit_writes_the_reviewers_entries(self):
+        self.log("\n### P02-T01 · cleared · 2026-11-02\nCheckpoint: fine.\n")
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        self.assertTrue(any("writes a 'cleared' entry" in i for i in self.data()["ownership"]))
+
+    def test_task_commit_edits_records_and_plan_text(self):
+        self.write("docs/specs/mail.md", "# Mail\n\n## Rules\n- R1 x\n")
+        self.edit_plan("  Done when: x\n- [ ] P02-T02", "  Done when: y\n- [ ] P02-T02")
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        issues = self.data()["ownership"]
+        self.assertTrue(any("edits docs/specs/mail.md" in i for i in issues), issues)
+        self.assertTrue(any("edits the plan above the Log" in i for i in issues), issues)
+
+    def test_log_is_append_only(self):
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        self.log("\n### Ready for review · 2026-11-02\nFull check → pass.\n")
+        self.commit("P02 Ready for review")
+        self.edit_plan("Full check → pass.", "Full check → pass. Reviewed too.")
+        self.commit("P02 Close")
+        self.assertTrue(any("the Log is append-only" in i for i in self.data()["ownership"]))
+
+    def test_review_in_the_same_commit_or_minutes_later(self):
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        self.log("\n### Ready for review · 2026-11-02\nFull check → pass.\n")
+        self.commit("P02 Ready for review")
+        self.log("\n### Review 1 · 2026-11-02\nNo findings.\n")
+        self.commit("P02 Review 1", seconds=60)
+        self.log("\n### Ready for review · 2026-11-03\nAgain.\n\n### Review 2 · 2026-11-03\nNo findings.\n")
+        self.commit("P02 Close")
+        issues = self.data()["ownership"]
+        self.assertTrue(any("the review came 1 min after Ready for review" in i for i in issues), issues)
+        self.assertTrue(any("Ready for review and the review in one commit" in i for i in issues), issues)
+
+    def test_large_task_and_growth(self):
+        body = "".join(f"export const value{n} = {n}\n" for n in range(650))
+        self.task({"src/mail/big.ts": body})
+        data = self.data()
+        self.assertTrue(any("P02-T01 changes 650 non-test lines" in s for s in data["size"]), data["size"])
+        self.assertIn("src/mail/big.ts 0 → 650", data["growth"])
+
+    def test_tests_do_not_count_toward_size(self):
+        body = "".join(f"export const value{n} = {n}\n" for n in range(650))
+        self.task({"src/mail/big.test.ts": body})
+        self.assertEqual(self.data()["size"], [])
+
+    def test_similar_body_under_another_name(self):
+        self.task({"src/mail/refund.ts":
+                   "export function tokenDigest(secret: string) {\n"
+                   "  const hashed = createHash('sha256').update(secret).digest('hex')\n"
+                   "  return hashed.slice(0, 32)\n}\n"})
+        similar = self.data()["similar"]
+        self.assertTrue(any("tokenDigest" in s and "hashToken" in s and "same body" in s for s in similar), similar)
+
+    def test_python_similar_body(self):
+        self.write("src/stats.py", "def mean(values):\n    total = sum(values)\n    return total / len(values) if values else 0\n")
+        self.commit("Add stats")
+        self.task({"src/mail/report.py": "def average(xs):\n    s = sum(xs)\n    return s / len(xs) if xs else 0\n"})
+        similar = self.data()["similar"]
+        self.assertTrue(any("average" in s and "mean" in s for s in similar), similar)
+
+    def test_different_bodies_do_not_match(self):
+        self.task({"src/mail/refund.ts":
+                   "export function refundTotal(items: number[]) {\n"
+                   "  const sum = items.reduce((a, b) => a + b, 0)\n"
+                   "  return Math.round(sum)\n}\n"})
+        self.assertEqual(self.data()["similar"], [])
+
+    def test_destructured_props_are_not_the_body(self):
+        self.write("src/ui/header.tsx", "export function PageHeader({ title, actions, back, tone }: Props) {\n"
+                   "  const label = title.toUpperCase()\n  return <header className=\"page\">{label}{actions}</header>\n}\n")
+        self.commit("Add header")
+        self.task({"src/mail/picker.tsx": "export function Picker({ title, actions, back, tone }: Props) {\n"
+                   "  const [open, setOpen] = useState(false)\n  return <select onClick={() => setOpen(!open)}>{back}</select>\n}\n"})
+        self.assertEqual(self.data()["similar"], [])
+
+    def test_main_prints_version(self):
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(phase_diff.main(["x", "P02", str(self.root)]), 0)
+        self.assertIn("clean-dev phase_diff v5", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

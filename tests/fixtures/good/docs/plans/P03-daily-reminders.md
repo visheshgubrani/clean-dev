@@ -1,6 +1,6 @@
 # P03 Daily reminders
 
-Format: 4
+Format: 5
 Kind: feature
 Approved: 2026-10-30 T01–T02
 Depends on: P02

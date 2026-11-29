@@ -35,6 +35,10 @@ Copy the shape of these files; extend them instead of starting a parallel style.
 - Invariants: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#invariants).
 
 ## Workflow
-Use the clean-dev skill. Status: [docs/ROADMAP.md](docs/ROADMAP.md). Plans: `docs/plans/`. Specs: `docs/specs/`. Decisions: [docs/DECISIONS.md](docs/DECISIONS.md).
-- Commit each task as `P07-T03 <task title>` with a `Check:` trailer.
-- Never write status or progress in this file.
+Every change follows the clean-dev skill (`~/.agents/skills/clean-dev`); load it before you plan, build, or review.
+- Direct change (asked for, clear cause, no contract, schema, dependency, or architecture change): one `fix: …` or `chore: …` commit with a `Check:` trailer.
+- Anything else is a plan in `docs/plans/`, approved before it is built and reviewed by a session that didn't build it.
+- Commit each task as `P07-T03 <task title>`, with `Check:`, `Choices:`, and `Follow-up:` together in the last paragraph.
+- Status lives only in [docs/ROADMAP.md](docs/ROADMAP.md), and deferred work only in its Backlog.
+- Never put plan, task, decision, or finding IDs in code, tests, or config.
+- Run the Docs check before you finish.

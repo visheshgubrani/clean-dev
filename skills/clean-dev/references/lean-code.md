@@ -1,122 +1,105 @@
 # Lean code
 
-Simple code is the cheapest code to plan, build, review, and change. The rules below are expanded versions of the ten in `SKILL.md`. Each one comes from a pattern that kept recurring in real apps built with this workflow. `scripts/phase_diff.py` flags the mechanical ones (duplicate names, IDs in code, debug statements, large files) before review.
-- **Builders** apply them to every internal choice they make.
-- **Planners** apply them when placing owners and seams.
-- **Reviewers** check every diff against them.
+Simple code is the cheapest code to plan, build, review, and change. These are the long forms of the ten rules in SKILL.md, and each comes from a pattern that kept recurring in apps built with this workflow. `scripts/phase_diff.py` flags the mechanical ones: names and bodies that duplicate existing code, growing files, large diffs, and IDs in code. Builders apply the rules to every internal choice, planners when placing owners and seams, and reviewers to every diff.
 
 ## The complexity ladder
 
-Move up one step only when the condition for that step is true now. Builders take steps 1–4 themselves. Step 4 is recorded in a `Choices:` trailer, and the new module is added to AGENTS.md owners. Steps 5–6, or any step that changes a seam, need a row in the plan's Choices table.
+Move up one step only when its condition is true now. Builders take steps 1–4 themselves, recording step 4 in `Choices:` and adding the new module to AGENTS.md owners. Steps 5–6, or any step that changes a seam, need a row in the plan's Choices table.
 
-1. **Inline code.** This is the default.
-2. **Private function** in the same file, once the code needs a name or appears twice there.
-3. **Function in the owning module** (see "Where things live"), when a second file needs it.
-4. **Shared module**, when a second module would otherwise copy it. Add it to AGENTS.md "Where things live".
-5. **Interface, base class, or registry**, once a second real implementation exists. A test fake counts.
-6. **Package or service**, only for a separate deploy target or an outside consumer.
+1. **Inline code.** The default.
+2. **A private function** in the same file, once the code needs a name or appears twice.
+3. **A function in the owning module,** when a second file needs it.
+4. **A shared module,** when a second module would otherwise copy it.
+5. **An interface, base class, or registry,** once a second real implementation exists. A test fake counts.
+6. **A package or service,** only for a separate deploy target or an outside consumer.
 
 ## Rules
 
 ### 1. One owner per concern
 
-AGENTS.md "Where things live" names one module each for config/env, logging, errors and user-facing messages, database access, the API/HTTP client, validation schemas, dates/time, money and number formatting, pagination, hashing and IDs, retries, and shared types. Use that module, and add missing helpers to it.
+AGENTS.md "Where things live" names one module per cross-cutting concern. Use it, and add missing helpers to it.
 
-- **Seen:**
-  - `clip()` defined three times, `readJson`/`isRecord` seven times, and `_fmt` in four modules;
-  - date formatting re-implemented in six components, despite a file that called itself "the one place";
-  - seven identical SHA-256 helpers under three names;
-  - three money formatters with different decimal rules, and seven separate maps from error code to user message;
-  - a cursor parser living in the grading module, imported by commerce and learning.
-- **Do:** before adding a helper, search the owners in AGENTS.md and run `grep -rn "<likely name or concept>"`. Builders: when you find a second copy inside your phase's scope, move it to the owner and update every caller. Outside your scope, add a `Follow-up:` trailer for the planner.
+- *Seen:*
+  - a sha256 token hash written 7 times under 4 names (`hash`, `tokenHash`, `hashToken`, `Hash`);
+  - canonical JSON written 8 times, in an app whose owner list didn't name serialization;
+  - three money formatters with different rounding.
+- **Do:** search the owners and `grep -rn "<concept>"` before adding a helper. A second copy inside your scope moves to the owner, with every caller updated. Outside your scope, add a `Follow-up:`. The Phase diff compares function bodies, so a renamed copy still shows up.
 
 ### 2. Size is a prompt, not a cap
 
-A source file past ~400 lines or a function past ~80 is a reason to ask whether it holds a second responsibility. It is not a number to hit. Generated, vendored, data, lock, and migration files don't count.
+A file crossing ~400 lines, or a function past ~80, is a reason to ask whether it holds a second responsibility. Generated, vendored, data, lock, and migration files don't count.
 
-- **Seen:**
-  - One workspace component took most of the features (touched in 10 of 22 commits).
-  - Profiling modules reached 2,480 lines, and one function ran to about 330 lines.
-  - Under a hard cap, a builder compressed formatting to land a file at 393 lines; the file got harder to read and no simpler.
+- *Seen:*
+  - an engine file flagged in every phase while it grew from 344 to 1,224 lines;
+  - under a hard cap, a file compressed to 393 lines that got harder to read and no simpler.
 - **Do:**
-  - Put a new responsibility in a new module, not into the biggest existing file.
-  - When a change would grow a large file by another responsibility, split along that responsibility first, with no behavior change, as part of the same phase.
-  - Never reformat to fit a number.
+  - Split along the responsibility before adding one, as a no-behavior-change step.
+  - Put a new responsibility in a new module.
+  - Never reformat to fit a number. The Phase diff flags growth past 400, not mere size.
 
 ### 3. Variants share one core; old paths die
 
-- **Seen:**
-  - a second experiment pipeline copied from the first, with seven duplicated private functions;
-  - two upload routes with identical helpers;
-  - v1 and v2 transcoding pipelines both kept alive behind a flag;
-  - a modal replaced by a page but still edited for weeks.
-- **Do:** follow the Patterns exemplar and pass the differences in as data or a small parameter. The phase that replaces a path also deletes it, along with its flag and tests.
+- *Seen:* a second experiment pipeline with seven copied private functions; v1 and v2 pipelines kept alive behind a flag.
+- **Do:** pass the differences in as data or a small parameter. The phase that replaces a path deletes it, along with its flag and tests.
 
-### 4. No re-export shims or aliases inside an app
+### 4. No shims, aliases, or pass-through layers
 
-- **Seen:** after helpers moved to `llm/`, the old `mail/` files kept two-line re-exports and renamed aliases that nothing needed.
-- **Do:** when you move something, update every import in the same task. Shims are only for published packages with outside consumers.
+- *Seen:*
+  - old modules kept as two-line re-exports after a move;
+  - a store wrapper of 36 one-line methods forwarding to repositories, so each operation was defined three times.
+- **Do:** update every import in the same task. A layer must decide, translate, or enforce something, or it goes. Shims are for published packages only.
 
 ### 5. Validate at trust boundaries only
 
-The trust boundaries are environment variables, request input, external API responses, model output, and files read from disk. Parse them once with the project's schema library, then trust the types.
+The trust boundaries are env, request input, external API responses, model output, and files from disk. Parse each one once with the project's schema library, then trust the types.
 
-- **Seen:** 55 hand-written guards re-checking the app's own API responses, hand-rolled `_as_int`/`_require_known_keys` in two parallel contract modules, and 28–30 custom error classes per app.
-- **Do:** use one schema per boundary, with its type inferred from the schema. Add a custom error class only when some caller catches that specific class. Otherwise throw the standard error with context.
+- *Seen:* 55 hand-written guards re-checking the app's own responses, and 28–30 custom error classes per app.
+- **Do:** use one schema per boundary, with the type inferred from it. Add a custom error class only when some caller catches it.
 
 ### 6. No interface before two implementations
 
-- **Seen:**
+- *Seen:*
   - an abstract broker base class with one broker;
-  - a Strategy Protocol plus a base class plus a registry for two strategies.
-- **Good examples:**
-  - a runner seam with a real mock and a real engine that fails loudly when misconfigured;
-  - a browser driver interface with Playwright and a test fake.
-- **Do:** write the concrete function. Introduce the seam in the task that adds the second implementation.
+  - six store and history protocols, each with one implementation and no fake.
+- **Seen, good:** a browser-driver interface with Playwright and a test fake.
+- **Do:** write the concrete code. Introduce the seam in the task that adds the second implementation.
 
 ### 7. Export only what is imported; delete dead code; no scaffolding
 
-- **Seen:** about 1,000 lines of unused components in one app, 90 exports referenced nowhere, an untouched framework template kept "for later", and one 8,281-line generated types file committed twice under two paths.
+- *Seen:* about 1,000 lines of unused components; public functions used only by tests, waiting for a later phase.
 - **Do:**
   - Keep a symbol private until another file imports it.
   - The task that makes code unused deletes it.
-  - Generate a file in one place and import it everywhere else.
-  - Don't create folders, stubs, flags, or config for future phases.
+  - Never add folders, stubs, flags, or config for later phases.
 
 ### 8. Comments explain why
 
-- **Seen:** 143 references to phases, units, and decision IDs in source, plus a package docstring used as a status log.
-- **Do:** comment a non-obvious reason, constraint, or invariant in plain words. The commit carries the task ID and its reasons; docs carry status and rules.
+- *Seen:* 573 source lines citing phases, tasks, decisions, and bug-hunt findings; one cited the wrong decision.
+- **Do:** state the reason, constraint, or invariant in plain words. The commit carries the task ID.
 
 ### 9. One data-access layer; thin edges
 
-- **Seen:**
-  - **Good:** in one app no file outside `lib/db` imports the ORM, and its routes stay under 120 lines.
-  - **Bad:** in another, 50 files import the ORM directly, and route files run 600–1,000 lines with their own queries.
-- **Do:**
-  - Queries live in the data-access module.
-  - Routes, handlers, CLI scripts, and components parse input, call one function, and map the result.
-  - The UI has one API client, and one loader hook per resource.
+- *Seen, good:* no file outside `lib/db` imports the ORM, and routes stay under 120 lines.
+- *Seen, bad:* 50 files import the ORM, and routes run 600–1,000 lines.
+- **Do:** queries live in the data-access module. Routes, handlers, CLI commands, and components parse input, call one function, and map the result.
 
 ### 10. Pure core, I/O at the edges, one-way imports
 
-- **Seen (good):**
-  - cost, fill, and metric calculations as pure modules tested directly;
-  - schedulers and planners as pure functions;
-  - research code importing the engine, never the reverse.
-- **Do:** put decisions and calculations in functions that take data and return data. Keep network, database, filesystem, and clock access in thin adapters. Test the pure functions first.
+- *Seen, good:* fill, cost, and metric calculations as pure modules tested directly, with an import test that fails when the core imports an adapter.
+- **Do:** decisions and calculations take data and return data. Network, database, filesystem, and clock access sit in thin adapters, and the import direction has a check.
 
 ## Tests
 
-- **Test behavior at the public function or endpoint.** Don't mirror the implementation.
-- **Put each failure case from the requirements in a test:** timeouts, duplicates, invalid input, boundaries.
-- **Every bug fix starts with a failing regression test.** The same goes for races: show the test fails without the lock.
-- **Shared test vectors** keep two implementations of one format in agreement (a server and a client in different languages): one vectors file, read by both test suites.
-- **Fakes:** use one shared fake per external boundary. Don't add a mocking library. The language's built-in tools, such as `unittest.mock` or `vi.fn`, are fine.
-- **Keep fast tests separate from tests that need real services**, so the Fast check stays fast.
+- **Test behavior** at the public function or endpoint, not the implementation.
+- **Each failure case in the requirements gets a test,** and every bug fix starts with a failing one.
+- **Fakes:** one shared fake per external boundary, and no mocking library beyond the language's built-ins.
+- **Wait on conditions with a deadline,** never a sleep or a fixed poll.
+- **Assert contracts, not incidental state.**
+  - *Seen:* five flaky end-to-end fixes, caused by walking a data directory, 20 ms polling, delivery order, and changed UI copy.
+- **Keep fast tests apart from tests that need real services,** so the Fast check stays fast. Exit tests that outlive their phase are named by behavior.
 
 ## Dependencies and config
 
-- **New dependencies need approval through a plan's Choices row,** naming the current need, with writing about 30 lines yourself among the rejected alternatives. Builders block rather than add one.
+- **A new dependency** needs approval through a Choices row that names the current need, with "write ~30 lines ourselves" among the alternatives. Builders block rather than add one.
 - **Read the environment in the config owner only.**
 - **Add a config option only when the user needs to change that value now.**
