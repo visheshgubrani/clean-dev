@@ -124,6 +124,7 @@ class PhaseDiffV5Test(unittest.TestCase):
                    "export function hashToken(token: string) {\n"
                    "  const digest = createHash('sha256').update(token).digest('hex')\n"
                    "  return digest.slice(0, 32)\n}\n")
+        self.commit("Initial")
         self.write("docs/plans/P02-refund-emails.md", PLAN5)
         self.commit("P02 Plan")
         self.edit_plan("Approved: pending", "Approved: 2026-11-01 all")
@@ -208,17 +209,149 @@ class PhaseDiffV5Test(unittest.TestCase):
         self.commit("P02 Close")
         self.assertTrue(any("the Log is append-only" in i for i in self.data()["ownership"]))
 
-    def test_review_in_the_same_commit_or_minutes_later(self):
+    def test_review_in_the_same_commit_or_separate_commit(self):
         self.task({"src/mail/refund.ts": "export const a = 1\n"})
         self.log("\n### Ready for review · 2026-11-02\nFull check → pass.\n")
         self.commit("P02 Ready for review")
         self.log("\n### Review 1 · 2026-11-02\nNo findings.\n")
         self.commit("P02 Review 1", seconds=60)
+        self.assertEqual(self.data()["ownership"], [])
         self.log("\n### Ready for review · 2026-11-03\nAgain.\n\n### Review 2 · 2026-11-03\nNo findings.\n")
         self.commit("P02 Close")
         issues = self.data()["ownership"]
-        self.assertTrue(any("the review came 1 min after Ready for review" in i for i in issues), issues)
         self.assertTrue(any("Ready for review and the review in one commit" in i for i in issues), issues)
+
+    def test_linear_review_fix_close_is_clean(self):
+        self.task({"src/mail/refund.ts": "export function sendRefund(id: string) {\n  return id\n}\n"})
+        self.write("src/mail/preview.ts", "export function previewEmail(id: string) {\n  return id\n}\n")
+        self.edit_plan("- [ ] P02-T02", "- [x] P02-T02")
+        self.commit("P02-T02 Add the email preview\n\nCheck: vitest → 2 passed")
+        self.log("\n### Ready for review · 2026-11-02\nFull check → pass.\n")
+        self.commit("P02 Ready for review")
+        self.edit_plan("\n## Log", "- [ ] P02-T03 Fix review findings\n  Done when: Review 1 fixed.\n\n## Log")
+        self.log("\n### Review 1 · 2026-11-02\n- `src/mail/refund.ts` `sendRefund` — handle empty id — validate → P02-T03\n")
+        self.commit("P02 Review 1")
+        self.write("src/mail/refund.ts", "export function sendRefund(id: string) {\n  if (!id) throw new Error('bad')\n  return id\n}\n")
+        self.edit_plan("- [ ] P02-T03", "- [x] P02-T03")
+        self.commit("P02-T03 Fix review findings\n\nCheck: vitest → 3 passed")
+        self.log("\n### Outcome · 2026-11-02\nDelivered: refund emails.\nFix: P02-T03\nManual: none\n")
+        self.commit("P02 Close")
+        data = self.data()
+        self.assertEqual(data["ownership"], [])
+        self.assertEqual(data["task_issues"], [])
+
+    def test_pre_task_implementation_widens_base_and_flags(self):
+        self.write("src/mail/early.ts", "export function earlyHelper(x: number) {\n  console.log(x)\n  return x + 1\n}\n")
+        self.log("\n### P02-T01 · blocked · 2026-11-01\nQuestion: waiting.\n")
+        self.commit("P02 Blocked on T01")
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        data = self.data()
+        self.assertTrue(any("implementation committed before the first task (P02-T01)" in i for i in data["ownership"]), data["ownership"])
+        self.assertTrue(any("early.ts" in d for d in data["debug"]), data["debug"])
+
+    def test_duplicate_task_id_commits_flagged(self):
+        self.task({"src/mail/a.ts": "export const a = 1\n"})
+        self.write("src/mail/b.ts", "export const b = 2\n")
+        self.commit("P02-T01 Send the refund email\n\nCheck: vitest → 2 passed")
+        self.assertTrue(any("P02-T01: 2 commits share this task ID" in t for t in self.data()["task_issues"]))
+
+    def test_task_ticking_other_or_reopening_flagged(self):
+        self.edit_plan("- [ ] P02-T02", "- [x] P02-T02")
+        self.task({"src/mail/a.ts": "export const a = 1\n"})
+        self.edit_plan("- [x] P02-T01", "- [ ] P02-T01")
+        self.write("src/mail/b.ts", "export const b = 2\n")
+        self.commit("P02-T02 Add the email preview\n\nCheck: vitest → 2 passed")
+        issues = self.data()["ownership"]
+        self.assertTrue(any("ticks P02-T02 instead of its own task P02-T01" in i for i in issues), issues)
+        self.assertTrue(any("reopens earlier ticked task P02-T01" in i for i in issues), issues)
+
+    def test_missing_standalone_approve_commit_flagged(self):
+        self.write("docs/plans/P03-later.md", PLAN5.replace("P02", "P03"))
+        self.commit("P03 Plan")
+        p = self.root / "docs/plans/P03-later.md"
+        p.write_text(p.read_text().replace("Approved: pending", "Approved: 2026-11-01 all"))
+        self.commit("P03 Plan")
+        self.write("src/mail/later.ts", "export const later = 1\n")
+        self.commit("P03-T01 Send the `refund` email\n\nCheck: x")
+        issues = phase_diff.collect(self.root, "P03")["ownership"]
+        self.assertTrue(any("missing standalone `P03 Approve` commit" in i for i in issues), issues)
+
+    def test_duplicates_checked_against_end_revision_not_working_tree(self):
+        self.task({"src/mail/refund.ts": "export function uniqueHelper(id: string) {\n  return id.trim().toLowerCase()\n}\n"})
+        self.write("src/other/later.ts", "export function uniqueHelper(x: string) {\n  return x.trim().toLowerCase()\n}\n")
+        self.commit("Later phase adds matching function")
+        data = self.data()
+        self.assertEqual(data["duplicates"], {})
+        self.assertEqual(data["similar"], [])
+
+    def test_kotlin_expression_and_brace_bodies(self):
+        self.write(
+            "app/src/main/kotlin/dev/sidekick/data/TaskRepository.kt",
+            "class TaskRepository(private val clock: Clock) {\n"
+            "  private fun snapshotClock(): Clock = Clock.fixed(clock.instant(), clock.zone)\n"
+            "  override fun onCreate() {\n    val x = 1\n    val y = 2\n  }\n"
+            "}\n"
+            "interface TaskDao {\n"
+            "  fun observeAll(): Int\n"
+            "}\n",
+        )
+        self.commit("Add TaskRepository")
+        self.task({
+            "app/src/main/kotlin/dev/sidekick/data/MedRepository.kt":
+                "class MedRepository(private val clock: Clock) {\n"
+                "  private fun snapshotClock(): Clock = Clock.fixed(clock.instant(), clock.zone)\n"
+                "  private fun multiLineCheck(items: List<Int>): Int {\n"
+                "    val total = items.sum()\n"
+                "    return total * 2 + 1\n"
+                "  }\n"
+                "  override fun onCreate() {\n    val x = 1\n    val y = 2\n  }\n"
+                "}\n",
+            "app/src/main/kotlin/dev/sidekick/data/FocusRepository.kt":
+                "class FocusRepository(private val clock: Clock) {\n"
+                "  private fun multiLineHelper(xs: List<Int>): Int {\n"
+                "    val s = xs.sum()\n"
+                "    return s * 2 + 1\n"
+                "  }\n"
+                "}\n",
+        })
+        data = self.data()
+        self.assertIn("snapshotClock", data["duplicates"])
+        self.assertNotIn("onCreate", data["duplicates"])
+        self.assertTrue(any("snapshotClock" in s and "same body" in s for s in data["similar"]), data["similar"])
+        self.assertTrue(any("multiLineCheck" in s and "multiLineHelper" in s for s in data["similar"]), data["similar"])
+
+    def test_clock_and_write_lock_not_skipped(self):
+        self.task({
+            "src/mail/Clock.kt": "// P02-T01 clock\nfun now(): Int = 1\n",
+            "src/mail/write-lock.ts": "// P02-T01 lock\nexport const lock = 1\n",
+            "pnpm-lock.yaml": "// P02-T01 lockfile\n",
+        })
+        ids = self.data()["ids"]
+        self.assertTrue(any("Clock.kt" in i for i in ids), ids)
+        self.assertTrue(any("write-lock.ts" in i for i in ids), ids)
+        self.assertFalse(any("pnpm-lock.yaml" in i for i in ids), ids)
+
+    def test_tests_ignored_in_outside_touches(self):
+        self.task({
+            "src/mail/refund.ts": "export const a = 1\n",
+            "tests/mail/refund.test.ts": "export const t = 1\n",
+        })
+        self.assertEqual(self.data()["outside_touches"], [])
+
+    def test_quotes_in_task_title_match(self):
+        self.edit_plan("P02-T01 Send the `refund` email", 'P02-T01 Send the "refund" email')
+        self.commit("P02 Update title")
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        self.assertEqual(self.data()["task_issues"], [])
+
+    def test_log_blank_line_reformat_not_flagged(self):
+        self.task({"src/mail/refund.ts": "export const a = 1\n"})
+        self.log("\n### Ready for review · 2026-11-02\nFull check → pass.\nPhase diff → clean.\n")
+        self.commit("P02 Ready for review")
+        self.edit_plan("Full check → pass.\nPhase diff → clean.", "Full check → pass.\n\nPhase diff → clean.")
+        self.log("\n### Review 1 · 2026-11-02\nNo findings.\n")
+        self.commit("P02 Review 1")
+        self.assertEqual(self.data()["ownership"], [])
 
     def test_large_task_and_growth(self):
         body = "".join(f"export const value{n} = {n}\n" for n in range(650))

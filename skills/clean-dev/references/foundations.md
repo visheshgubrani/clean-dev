@@ -10,7 +10,7 @@ The foundation records are what every plan builds on: AGENTS.md, ARCHITECTURE, s
    - milestones if the app has stages a user can verify;
    - every foreseeable phase as an unnumbered outline under `## Next`.
 
-   P01 is the thinnest end-to-end path: a real entry point reaching real storage or output, with Fast and Full checks that run from a clean clone.
+   P01 is the thinnest end-to-end path: a real entry point reaching real storage or output, with Fast and Full checks that run from a clean clone. Formatters and linters in those checks should target tracked files plus newly created implementation files (respecting `.gitignore`), so unrelated local scratch files never break `Full check`.
 3. **Choose the stack** by the rules below, and ask before committing to it.
 4. **Write ARCHITECTURE's** Overview, context diagram, and Glossary. P01's close adds Modules, Invariants, and the import check as built.
 5. **Write AGENTS.md:** the commands (verified in P01), the owners P01 creates, marked `(created by P01)`, hard rules, and the Workflow block. If an agent you use reads another file (Claude Code reads `CLAUDE.md`), add that file as one line: `@AGENTS.md`.
@@ -52,7 +52,7 @@ As built and concise: about 1,500 words or fewer. Area behavior goes in specs, a
 A spec holds the current behavior of one area. It is what plans cite instead of each other.
 
 - **One spec per area of behavior,** named by domain, not by code folder.
-- **Create one lazily:** when a plan would otherwise cite another plan's requirements, or when an area's rules span phases. Write it from the code as built.
+- **Create one lazily:** when a plan would otherwise cite another plan's requirements, or when an area's rules span phases. Write it from the code as built, and never create an empty placeholder spec file (`## Rules` with 0 rules) ahead of Close. Avoid parallel `docs/PRODUCT.md` or `docs/DESIGN.md` files that duplicate `ROADMAP`, `TARGET`, or specs.
 - **Rules** `R1…` describe observable behavior in 60 words or fewer, citing a D or I where the reason matters.
   - Never renumber a rule, and delete a retired one without a tombstone.
   - A change that would swell a rule splits it. *Seen:* one rule absorbed four phases and reached 1,700 characters.
@@ -62,13 +62,13 @@ A spec holds the current behavior of one area. It is what plans cite instead of 
 
 ## AGENTS.md
 
-- **"Where things live"** maps *concerns* to their one owner, in 15 bullets or fewer. Modules belong in ARCHITECTURE.
-  - *Seen:* an owner list that became a 29-line module index while canonical JSON had no owner, which produced eight copies of it.
-- **Patterns:** one exemplar per kind of change the repo repeats, choosing the best file, not the most common.
-- **When you change:** "change X → also do Y". Prefer a check that fails when Y is skipped, then delete the line.
-- **Gotchas:** specific traps that cost a fix or a block, harvested at close. Generic advice doesn't belong.
+- **"Where things live"** maps *concerns* to their one owner, in 15 bullets or fewer (one concise line per concern, ≤ 35 words each; never pack multiple subsystems onto one line). Modules belong in ARCHITECTURE.
+  - *Seen:* an owner list that became a 29-line module index while canonical JSON had no owner, which produced eight copies of it; an 80-line AGENTS.md reaching 2,245 words with multi-sentence owner bullets.
+- **Patterns:** one exemplar per kind of change the repo repeats, choosing the best file, not the most common (prune superseded ones to stay near ~6).
+- **When you change:** "change X → also do Y". Prefer a check that fails when Y is skipped, then delete the line. Never write `"Behavior → update the spec in the same change"` for planned phases (specs update at Close; only Direct changes update stale docs in the same commit).
+- **Gotchas:** specific traps that cost a fix or a block, harvested at close (retire ones now enforced by checks/tests to stay near ~8). Generic advice doesn't belong.
   - *Seen:* the same pool deadlock hit three times, because no phase ever closed to record it.
-- **Workflow block:** fixed text that governs every session, including ones that never load this skill. Sessions follow AGENTS.md, so a repo whose AGENTS.md describes another process will follow that process.
+- **Workflow block:** fixed text that governs every session, including ones that never load this skill. Sessions follow AGENTS.md, so a repo whose AGENTS.md describes another process will follow that process. Always use `~/` paths (`~/.agents/skills/clean-dev/...`), never hardcoded `/home/<user>/` or `/Users/<user>/` paths.
   - *Seen:* a bootstrap AGENTS.md invented its own records, and 13 plans never used this skill's format.
 - **Size:** keep it to 700 words. Generate long command references instead of pasting them.
 

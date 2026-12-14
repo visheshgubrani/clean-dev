@@ -15,7 +15,11 @@ You build an approved plan. The plan says what must hold: requirements, contract
    - a task's latest Log entry is `blocked`, with no later `cleared`;
    - the last finished task has a `Checkpoint:`, and no later `cleared` names it;
    - `git status` shows changes you didn't make in the phase's area (ask before touching them).
-3. **Pick** the first unchecked task inside `Approved:`. If there is none, report that and stop.
+3. **Pick** the next action from the resumable state:
+   - First unchecked task inside `Approved:` → implement it.
+   - Approved range completed while later tasks remain unapproved → stop at the range boundary and ask for approval of the next range.
+   - All planned implementation tasks checked and `Ready for review` not yet logged → go straight to "After the last approved task".
+   - `Review 1` already ran with an open fix task (and no unresolved `→ user` finding) → execute the fix task and close directly (or if already checked, run Close in [review.md](review.md)).
 4. **Baseline:** if the phase has no task commits yet, run the Full check. Append a `Baseline` entry only if something fails.
 5. **Read** what the task needs: the cited spec rules and D/I entries, the Patterns exemplar, and the code you will change and its callers.
 
@@ -88,12 +92,12 @@ The Phase diff flags each of these.
    - Keep every trailer, including any `Co-Authored-By:`, together in the last paragraph.
    - Never list files, and never amend a reviewed commit.
    - A run-only task (a migration, a deploy) still commits its ticked box and its `Check:`.
-4. Stop after a `Checkpoint:` task. Otherwise continue only if the user asked for a range, the whole phase, or a milestone.
+4. After ticking and committing a `Checkpoint:` task, stop and report (do not write a `blocked` entry). Otherwise continue through the approved tasks (or range).
 
 ## After the last approved task
 
 1. Run the Full check, the Auto acceptance, the Docs check, and `phase_diff.py P07`.
-2. Answer every Phase diff flag. Fix it, or give one line saying why it stays. Typical flags:
+2. Answer every **new or worsened** Docs check warning and every Phase diff flag. Fix it, or give one line saying why it stays. For a file that grew past 400 lines, either split the second responsibility now or name the single cohesive responsibility that keeps it whole (never write vague answers like `"worth a look"`). Typical flags:
    - a duplicate of an owner's helper (by name or by body);
    - a file that grew past 400 lines;
    - a large task;
@@ -103,11 +107,11 @@ The Phase diff flags each of these.
    Then walk the risk checklist against the diff.
 3. Append `Ready for review` with the results and those answers, and commit `P07 Ready for review`.
 4. List the Manual acceptance steps for the user, without marking them passed.
-5. Hand the review to a session that didn't build the phase. Give the user `Use $clean-dev to review P07.`, or start a reviewer subagent with only that prompt. Never review your own build.
+5. Hand the review to a fresh session that didn't build the phase. When the harness supports subagents, **immediately launch a fresh reviewer subagent** with only `Use $clean-dev to review P07.` (so it sees only the plan and diff, not builder reasoning). Only stop and print `Use $clean-dev to review P07.` when the harness has no subagents or the user asked to run review themselves. Never review your own build.
 
 ## Fix tasks
 
-- **A review fix task** covers every finding routed to it. Fix each one, add a test where the finding is about behavior, commit with the task line, then append and commit `Ready for review` again.
+- **Review fix tasks** are normally executed and closed directly by the reviewer session ([review.md](review.md)). If a builder session is explicitly asked to run `P07-T0N` (e.g., after a `user` decision), fix every routed finding with regression tests, run the Full check, Auto acceptance, and Docs check, commit `P07-T0N Fix review findings` with `Check:`, and **immediately run Close ([review.md](review.md) § 5)**—never append a second `Ready for review` and never trigger `Review 2`.
 - **A fix plan with `Cause: unknown`:**
   - Diagnose within the area it names, and put the evidence in the commit body.
   - If the cause lies outside the approved scope, block.

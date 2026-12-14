@@ -5,14 +5,14 @@ description: "Plan, build, and review applications in small approved steps, with
 
 # Clean Dev
 
-The planner decides what must hold. The builder decides how. A reviewer who didn't build it reads the real diff once. Every fact has one home, git carries the history, and two scripts check what prose can't.
+The planner decides what must hold. The builder decides how. A fresh reviewer reads the real diff once, fixes any findings in one consolidated fix task, and closes directly. Every fact has one home, git carries the history, and two scripts check what prose can't.
 
 ## Start every session
 
 1. Run the Docs check: `python3 <this skill>/scripts/check_docs.py .`. If it reports no ROADMAP, or no Workflow block in AGENTS.md, offer adoption ([foundations.md](references/foundations.md) "Existing repos") before anything else.
-2. Pick the lane, then the mode.
+2. Pick the lane, then the mode from the current state.
 
-**Errors** are integrity problems: fix them first. **Warnings** are decisions: fix each one or give one line saying why not. The planner writes that line in the `P07 Plan` commit body, and the builder in `Ready for review`. Compressing text or code to fit a budget is a review finding.
+**Errors** are integrity problems: fix them first. **Warnings** are decisions: fix each **new or worsened** warning or give one line saying why not (don't repeat inherited baseline debt every phase). The planner writes that line in the `P07 Plan` commit body, and the builder in `Ready for review`. Compressing text or code to fit a budget is a review finding.
 
 ## Lanes
 
@@ -28,8 +28,23 @@ An experiment whose result decides what to build is a `Kind: research` plan. Dep
 | --- | --- | --- |
 | start, rewrite, adopt, or upgrade; write ARCHITECTURE, a spec, TARGET, DECISIONS, or AGENTS.md | Foundations | [foundations.md](references/foundations.md), [templates.md](references/templates.md) |
 | plan a phase, fix, or experiment | Plan | [planning.md](references/planning.md), [templates.md](references/templates.md), [plan-example.md](references/plan-example.md) |
-| build an approved plan, or its fix task | Build | [building.md](references/building.md) |
+| approve or build an approved plan | Build | [building.md](references/building.md) |
 | review or close a phase; answer a block; clear a checkpoint | Review | [review.md](references/review.md), [lean-code.md](references/lean-code.md) |
+
+## Resumable state
+
+Interrupted sessions and context resets resume from the plan and ROADMAP:
+
+| Current state | Next action |
+| --- | --- |
+| Written, awaiting approval | Wait for user approval |
+| Approved, unfinished tasks inside `Approved:` | Build immediately |
+| Approved range completed (unapproved tasks remain) | Stop at the range boundary and ask for the next range |
+| All planned implementation tasks completed (`Approved:` covers all) | Run pre-flight, commit `P07 Ready for review`, and launch a fresh reviewer subagent (or hand off if no subagents) |
+| `Review 1` completed, unresolved `→ user` finding | Wait for user decision |
+| `Review 1` completed, open fix task `P07-T0N` (no unresolved `→ user`) | Execute `P07-T0N`, then close immediately |
+| Fix task committed (or `Review 1` had no fix task) | Close immediately (`P07 Close`) |
+| `built`, manual checks pending | Record results in `### Manual · <date>` and commit `P07 Done` when supplied or waived |
 
 ## One home per fact
 
@@ -51,8 +66,8 @@ An experiment whose result decides what to build is a `Kind: research` plan. Dep
 ## Who writes what
 
 - **Builder:** Log entries `Baseline`, `result`, `blocked`, and `Ready for review`.
-- **Planner:** `Changed`, and `cleared` for an answered block.
-- **Reviewer:** `cleared` for a checkpoint, `Review N`, `Outcome`, and `Manual`.
+- **Planner:** `Changed`, `Decision`, and `cleared` for an answered block.
+- **Reviewer:** `cleared` for a checkpoint, `Review 1`, `Decision` (when recording a user's answer to a `→ user` finding), the single `P07-T0N Fix review findings` commit (after `Review 1`), `Outcome`, and `Manual`.
 
 Commit names are in [templates.md](references/templates.md). The Phase diff flags any commit that crosses these lines or edits an earlier Log entry.
 
@@ -67,14 +82,14 @@ Commit names are in [templates.md](references/templates.md). The Phase diff flag
   - `built` means the review passed.
   - `done` means the manual checks passed, were waived, or there were none.
   - A closed phase is never reopened: later findings become a fix plan or Backlog lines.
-- **Versions:** `Format: 5` plans follow this version. `Format: 4` plans finish under v4 rules; older plans and `docs/logs/` are history.
+- **Versions:** `Format: 5` plans follow this version. Existing `Format: 4` plans keep their document format and historical records intact, while active plans follow this workflow regardless of format (immediate build on approval, single independent Review 1 → Fix → Close). Older plans and `docs/logs/` are history.
 
 ## Approval
 
 - **Explicit, naming a plan or a task range.** "Build P07" for a written plan approves it as written. A request to "build an app" approves nothing written later.
-- **Recorded** on the plan's `Approved:` line, in its own `P07 Approve` commit.
+- **Recorded** on the plan's `Approved:` line and in ROADMAP as `approved`, in a standalone `P07 Approve` commit. Immediately switch to Build mode in the same turn (no stopping to print a build prompt), unless the user asked only to record approval or to build in another session.
 - **Covers** the choices inside the plan, plus the one review fix task. Never new scope, or changes to approved requirements, contracts, decisions, or invariants.
-- **Milestone approval** ("approve milestone 3"): the agent plans, builds, reviews (a fresh subagent counts) and closes each phase of that milestone in turn, recording `Approved: <date> milestone 3`. It stops on: a block; a contract, format, dependency, or service that TARGET or DECISIONS doesn't settle; a `user` finding; manual checks; or the exit test.
+- **Milestone approval** ("approve milestone 3"): the agent plans, builds, reviews (a fresh subagent counts) and closes each phase of that milestone in turn, stopping on: a block; a contract, format, dependency, or service that TARGET or DECISIONS doesn't settle; a `user` finding; manual checks; or the exit test.
 
 ## Risk checklist
 

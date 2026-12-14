@@ -147,8 +147,14 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("P02 is built but 1 task(s) are unchecked")
 
     def test_unknown_format(self):
+        self.replace(PLAN, "Format: 5", "Format: bogus")
+        self.assertError("unknown 'Format: bogus'")
+
+    def test_newer_format_warns(self):
         self.replace(PLAN, "Format: 5", "Format: 6")
-        self.assertError("unknown 'Format: 6'")
+        report = check_docs.lint(self.root)
+        self.assertEqual(report.errors, [])
+        self.assertTrue(any("newer than this script" in w for w in report.warnings), report.warnings)
 
     # Plans: frozen history
 
@@ -224,6 +230,7 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("missing section '## Log'")
 
     def test_v4_oversized_plan_warning(self):
+        self.replace(ROADMAP, "| P02 | Streak calendar | built |", "| P02 | Streak calendar | approved |")
         self.replace(BUILT, "\n## Tasks", "".join(f"- note {n}\n" for n in range(220)) + "\n## Tasks")
         self.assertWarning("lines above the Log; keep plans near 200")
 
@@ -250,8 +257,16 @@ class CheckDocsTest(unittest.TestCase):
         self.assertError("log entry for unknown task P03-T09")
 
     def test_v4_log_entry_too_long(self):
+        self.replace(ROADMAP, "| P02 | Streak calendar | built |", "| P02 | Streak calendar | approved |")
         self.append(BUILT, "\n### Changed · 2026-11-01\n" + "".join(f"line {n}\n" for n in range(9)))
         self.assertWarning("log entry 'Changed · 2026-11-01' is over 8 lines")
+
+    def test_closed_plan_skips_style_warnings(self):
+        self.append(BUILT, "\n### Spike · 2026-10-28\n" + "".join(f"line {n}\n" for n in range(10)))
+        self.replace(BUILT, "\n## Tasks", "".join(f"- note {n}\n" for n in range(220)) + "\n## Tasks")
+        report = check_docs.lint(self.root)
+        self.assertEqual(report.errors, [])
+        self.assertFalse(any("P02-streak-calendar.md" in w for w in report.warnings), report.warnings)
 
     def test_v5_log_entry_over_word_budget(self):
         self.append(PLAN, "\n### Changed · 2026-11-01\n" + "word " * 81 + "\n")
@@ -613,6 +628,89 @@ class CheckDocsTest(unittest.TestCase):
             self.assertIn("clean-dev check_docs v5", sys.stdout.getvalue())
             (self.root / "AGENTS.md").unlink()
             self.assertEqual(check_docs.main(["x", str(self.root)]), 1)
+
+    # Refined v5 checks: AGENTS, empty specs, requirements cap, linear review, and closure integrity
+
+    def test_agents_owner_bullet_too_wordy(self):
+        self.replace(
+            "AGENTS.md",
+            "- Dates/time: `src/dates.ts`",
+            "- Dates/time: `src/dates.ts` (" + " ".join(["detail"] * 38) + ")",
+        )
+        self.assertWarning("owner line(s) exceed 35 words")
+
+    def test_agents_too_many_gotchas_or_patterns(self):
+        extra = "".join(f"- Trap {n}: avoid doing {n}.\n" for n in range(11))
+        self.replace("AGENTS.md", "- Day strings come from the client's zone; never derive \"today\" on the server (D001).", extra)
+        self.assertWarning("'Gotchas' has 11 bullets")
+
+    def test_agents_hardcoded_home_path(self):
+        self.append("AGENTS.md", "\n- Helper: `/home/alice/bin/check.sh`\n")
+        self.assertWarning("hardcoded home path")
+
+    def test_spec_empty_placeholder_warns(self):
+        (self.root / "docs/specs/quests.md").write_text("# Quests\n\n## Rules\n\nPopulated at close.\n")
+        self.assertWarning("has no rules yet")
+
+    def test_plan_too_many_requirements_warns(self):
+        extra = "".join(f"C{n}. Behavior {n} holds.\n" for n in range(5, 15))
+        self.replace(PLAN, "C4. Saving the same time twice leaves one reminder.", f"C4. Saving the same time twice leaves one reminder.\n{extra}")
+        self.assertWarning("14 requirements; past 12")
+
+    def test_v5_second_review_and_second_ready_warn(self):
+        self.append(PLAN, "\n### Ready for review · 2026-11-02\nPass.\n\n### Review 1 · 2026-11-02\nNo findings.\n"
+                          "\n### Ready for review · 2026-11-03\nAgain.\n\n### Review 2 · 2026-11-03\nNo findings.\n")
+        warnings = check_docs.lint(self.root).warnings
+        self.assertTrue(any("more than one Review entry" in w for w in warnings), warnings)
+        self.assertTrue(any("more than one 'Ready for review' entry" in w for w in warnings), warnings)
+
+    def test_review_multiple_fix_tasks_errors(self):
+        self.append(PLAN, "\n### Review 1 · 2026-11-02\n- `a` — one — fix → P03-T02\n- `b` — two — fix → P03-T03\n")
+        self.assertError("routes findings to multiple fix tasks (P03-T02, P03-T03)")
+
+    def test_partial_manual_pending_errors_on_done(self):
+        self.finish_study("Delivered: a default of 19:00.\nManual: passed: local checks; pending: phone check")
+        self.assertError("P04 is done but its manual checks are pending")
+        self.append(STUDY, "\n### Manual · 2026-11-11\nDesktop passed; phone check still pending.\n")
+        self.assertError("P04 is done but its manual checks are pending")
+        self.append(STUDY, "\n### Manual · 2026-11-12\nPhone check → passed.\n")
+        self.assertEqual(check_docs.lint(self.root).errors, [])
+
+    def test_unresolved_user_finding_errors_before_outcome(self):
+        self.replace(STUDY, "- [ ] P04-T02", "- [x] P04-T02")
+        self.append(STUDY, "\n### Ready for review · 2026-11-04\nFull check → pass.\n"
+                           "\n### Review 1 · 2026-11-04\n- `src/env.ts` — policy question — confirm → user\n"
+                           "\n### Outcome · 2026-11-04\nDelivered: timing study.\nManual: none\n")
+        self.replace(ROADMAP, "| P04 | Reminder timing study | approved |", "| P04 | Reminder timing study | done |")
+        self.assertError("unresolved '→ user' finding")
+        # Even adding Changed after Outcome is invalid — resolution must precede Outcome.
+        self.append(STUDY, "\n### Changed · 2026-11-04\nUser confirmed too late.\n")
+        self.assertError("unresolved '→ user' finding")
+
+    def test_user_finding_resolved_before_outcome_is_clean(self):
+        self.replace(STUDY, "- [ ] P04-T02", "- [x] P04-T02")
+        self.append(STUDY, "\n### Ready for review · 2026-11-04\nFull check → pass.\n"
+                           "\n### Review 1 · 2026-11-04\n- `src/env.ts` — policy question — confirm → user\n"
+                           "\n### Decision · 2026-11-04\nUser confirmed current behavior.\n"
+                           "\n### Outcome · 2026-11-04\nDelivered: timing study.\nManual: none\n")
+        self.replace(ROADMAP, "| P04 | Reminder timing study | approved |", "| P04 | Reminder timing study | done |")
+        self.assertEqual(check_docs.lint(self.root).errors, [])
+
+    def test_closed_v5_plan_without_outcome_errors(self):
+        self.replace(STUDY, "- [ ] P04-T02", "- [x] P04-T02")
+        self.append(STUDY, "\n### Ready for review · 2026-11-04\nFull check → pass.\n\n### Review 1 · 2026-11-04\nNo findings.\n")
+        self.replace(ROADMAP, "| P04 | Reminder timing study | approved |", "| P04 | Reminder timing study | done |")
+        self.assertError("P04 is done but its Log has no Outcome entry")
+
+    def test_clock_and_write_lock_not_skipped_by_source_ids(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        (self.root / "src/Clock.kt").write_text("// P01-T01 clock\nfun now() = 0\n")
+        (self.root / "src/write-lock.ts").write_text("// P01-T02 lock\nexport const l = 1\n")
+        (self.root / "pnpm-lock.yaml").write_text("# P01-T03 lockfile\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        warnings = check_docs.lint(self.root).warnings
+        hit = [w for w in warnings if "source lines carry plan" in w]
+        self.assertTrue(hit and "2 source lines" in hit[0], warnings)
 
 
 if __name__ == "__main__":

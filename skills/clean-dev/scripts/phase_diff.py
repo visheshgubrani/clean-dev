@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from collections import Counter
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -27,7 +28,6 @@ LARGE_FILE = 400
 GROWTH = 50
 TASK_LINES = 600
 PHASE_LINES = 3000
-FAST_REVIEW_SECONDS = 300
 MIN_TOKENS = 12
 FUZZY_TOKENS = 30
 FUZZY_MATCH = 0.8
@@ -37,6 +37,13 @@ DEFINITION = re.compile(
     r"(?:function\*?\s+(\w+)|def\s+(\w+)|class\s+(\w+)|fn\s+(\w+)|func\s+(\w+)"
     r"|(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|\w+\s*=>))"
 )
+KT_MODS = r"(?:(?:public|private|internal|protected|open|final|sealed|data|value|enum|annotation|expect|actual|suspend|inline|operator|infix|tailrec)\s+)*"
+KT_TOP = re.compile(rf"^{KT_MODS}(?:fun\s+(?:<[^>]+>\s+)?(?:\w+\.)?(\w+)\s*\(|(?:class|object)\s+(\w+))")
+KT_MEMBER = re.compile(
+    r"^\s+(?:(?:private|internal)\s+(?:(?:suspend|inline|operator|infix|tailrec)\s+)*"
+    r"|(?:(?:suspend|inline|operator|infix|tailrec)\s+)+(?:private|internal)\s+)"
+    r"fun\s+(?:<[^>]+>\s+)?(?:\w+\.)?(\w+)\s*\("
+)
 # Names that frameworks expect many files to define.
 COMMON = {
     "main", "init", "setup", "teardown", "handler", "handle", "render", "constructor", "default",
@@ -45,18 +52,24 @@ COMMON = {
     "config", "up", "down", "__init__", "__str__", "__repr__",
 }
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|e2e|fixtures?|testdata)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]+\.py$|_test\.go$")
+LOCKFILE = (
+    r"(^|/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|"
+    r"Gemfile\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|flake\.lock|"
+    r"Podfile\.lock|go\.sum|gradle\.lockfile)$|\.lock$"
+)
 SKIP_PATH = re.compile(
-    r"(^|/)(node_modules|vendor|dist|build|\.next|target|migrations?)/|\.min\.\w+$|\.d\.ts$|\.gen\.\w+$"
-    r"|_pb2?\.\w+$|\.pb\.go$|(^|/)[^/]*lock[^/]*$|\.(lock|svg|map|png|jpg|gif|ico|woff2?|json|csv)$"
+    rf"(^|/)(node_modules|vendor|dist|build|\.next|target|migrations?|kspCaches|generated)/"
+    rf"|\.min\.\w+$|\.d\.ts$|\.gen\.\w+$|_pb2?\.\w+$|\.pb\.go$|_Impl\.kt$"
+    rf"|{LOCKFILE}|\.(svg|map|png|jpg|gif|ico|woff2?|json|csv)$"
 )
 CODE = re.compile(r"\.(py|ts|tsx|js|jsx|mjs|cjs|mts|cts|go|rs|java|kt|swift|c|cc|cpp|cs|rb|php)$")
 DEBUG = re.compile(r"console\.log\(|\bdebugger\b|\.only\(|\bdbg!\(|\bbreakpoint\(\)|\bpdb\.set_trace|\bTODO\b|\bFIXME\b")
 IDS = re.compile(r"\bP\d{2,3}(?:-T\d{2})?\b|\b(?:D\d{3}|I\d{2})\b|\b[Pp]hase \d|\b[Mm]ilestone \d")
 FAMILY = {"tsx": "ts", "js": "ts", "jsx": "ts", "mjs": "ts", "cjs": "ts", "mts": "ts", "cts": "ts"}
 CHECKLIST = re.compile(r"^- \[([ xX])\] (P\d{1,3}-T\d{2})\s+(.+?)\s*$")
-LOG_HEADING = re.compile(r"^### (?:(P\d{2,3}-T\d{2})\s*[·|—–-]\s*(blocked|cleared|result)|(Baseline|Changed|Ready for review|Review \d+|Outcome|Manual))\b")
+LOG_HEADING = re.compile(r"^### (?:(P\d{2,3}-T\d{2})\s*[·|—–-]\s*(blocked|cleared|result)|(Baseline|Changed|Decision|Ready for review|Review \d+|Outcome|Manual))\b")
 OWNER_FILES = re.compile(r"^docs/(specs/|DECISIONS\.md$|ROADMAP\.md$|TARGET\.md$)")
-NOT_BUILDERS = {"cleared", "Changed", "Review", "Outcome", "Manual"}
+NOT_BUILDERS = {"cleared", "Changed", "Decision", "Review", "Outcome", "Manual"}
 TOKEN = re.compile(r"[A-Za-z_]\w*|\d+(?:\.\d+)?|\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`[^`]*`|\S")
 KEYWORDS = {
     "return", "if", "else", "elif", "for", "while", "def", "func", "fn", "function", "const", "let", "var",
@@ -64,6 +77,7 @@ KEYWORDS = {
     "or", "is", "None", "nil", "null", "undefined", "true", "false", "True", "False", "yield", "with", "as",
     "break", "continue", "switch", "case", "default", "struct", "type", "interface", "lambda", "pass",
     "range", "defer", "go", "match", "impl", "mut", "typeof", "instanceof", "delete", "void",
+    "fun", "val", "when", "object", "suspend", "override", "private", "internal", "companion", "init",
 }
 
 
@@ -81,7 +95,41 @@ def show(root: Path, rev: str, path: str) -> str | None:
         return None
 
 
-def definition_name(line: str) -> str | None:
+def read_tree_files(root: Path, rev: str, paths: list[str]) -> dict[str, str]:
+    """Read tracked blobs at rev in one git cat-file --batch call, skipping large/missing entries."""
+    if not paths:
+        return {}
+    req = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
+    out = subprocess.run(["git", "cat-file", "--batch"], input=req, cwd=root, capture_output=True, check=True).stdout
+    files: dict[str, str] = {}
+    pos = 0
+    for path in paths:
+        nl = out.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = out[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        parts = header.split()
+        if len(parts) >= 3 and parts[1] == "blob":
+            size = int(parts[2])
+            blob = out[pos:pos + size]
+            pos += size + 1
+            if size <= 1_000_000:
+                files[path] = blob.decode("utf-8", errors="replace")
+        elif len(parts) >= 2 and parts[1] in ("tree", "commit", "tag"):
+            size = int(parts[2]) if len(parts) >= 3 else 0
+            pos += size + 1
+    return files
+
+
+def definition_name(line: str, path: str = "") -> str | None:
+    if path.endswith(".kt"):
+        if re.search(r"\b(?:override|abstract)\b", line):
+            return None
+        match = KT_TOP.match(line) or KT_MEMBER.match(line)
+        if not match:
+            return None
+        return next(name for name in match.groups() if name)
     match = DEFINITION.match(line)
     if not match:
         return None
@@ -110,7 +158,7 @@ def is_source(path: str) -> bool:
 
 
 def plain(title: str) -> str:
-    return re.sub(r"[`*]", "", title).strip()
+    return re.sub(r"[`*\"'“”‘’]", "", title).strip()
 
 
 def in_touches(path: str, touches: list[str]) -> bool:
@@ -147,14 +195,125 @@ def normalize(body: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def kotlin_body(lines: list[str], start_idx: int) -> str | None:
+    """Extract a Kotlin function body whether brace-delimited (`{}`) or expression-bodied (`=`)."""
+    chunk = "\n".join(lines[start_idx:start_idx + 40])
+    open_paren = chunk.find("(")
+    if open_paren < 0:
+        return None
+    pdepth, bdepth, adepth, quote = 0, 0, 0, ""
+    after_params = -1
+    for j in range(open_paren, len(chunk)):
+        ch = chunk[j]
+        if quote:
+            if ch == quote and chunk[j - 1] != "\\":
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "(":
+            pdepth += 1
+        elif ch == ")":
+            pdepth -= 1
+            if pdepth == 0:
+                after_params = j + 1
+                break
+    if after_params < 0:
+        return None
+    kind, kind_at = None, -1
+    quote = ""
+    for j in range(after_params, len(chunk)):
+        ch = chunk[j]
+        if quote:
+            if ch == quote and chunk[j - 1] != "\\":
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "([":
+            bdepth += 1
+        elif ch in ")]":
+            bdepth -= 1
+        elif ch == "<":
+            adepth += 1
+        elif ch == ">" and adepth > 0:
+            adepth -= 1
+        elif bdepth == 0 and adepth == 0:
+            if ch == "{":
+                kind, kind_at = "{", j
+                break
+            if ch == "=" and chunk[j:j + 2] != "==":
+                kind, kind_at = "=", j
+                break
+    if kind is None:
+        return None
+    if kind == "{":
+        full = "\n".join(lines[start_idx:start_idx + 400])
+        depth, quote, end = 0, "", -1
+        for j in range(kind_at, len(full)):
+            ch = full[j]
+            if quote:
+                if ch == quote and full[j - 1] != "\\":
+                    quote = ""
+            elif ch in "\"'":
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = j
+                    break
+        return full[kind_at + 1:end] if end > 0 else None
+    # Expression body `= ...`: consume the rest of the `=` line plus continuation lines.
+    base_indent = len(lines[start_idx]) - len(lines[start_idx].lstrip())
+    prefix_lines = chunk[:kind_at].count("\n")
+    first_line = lines[start_idx + prefix_lines]
+    col = kind_at - (chunk.rfind("\n", 0, kind_at) + 1)
+    collected = [first_line[col + 1:]]
+    depth, quote = 0, ""
+
+    def scan_balance(text: str) -> None:
+        nonlocal depth, quote
+        for k, c in enumerate(text):
+            if quote:
+                if c == quote and (k == 0 or text[k - 1] != "\\"):
+                    quote = ""
+            elif c in "\"'":
+                quote = c
+            elif c in "({[":
+                depth += 1
+            elif c in ")}]":
+                depth -= 1
+
+    scan_balance(collected[0])
+    for nxt in lines[start_idx + prefix_lines + 1:start_idx + 60]:
+        stripped = nxt.strip()
+        indent = len(nxt) - len(nxt.lstrip())
+        if depth <= 0 and stripped and indent <= base_indent:
+            break
+        if depth <= 0 and not stripped and any(x.strip() for x in collected):
+            break
+        collected.append(nxt)
+        scan_balance(nxt)
+    body = "\n".join(collected).strip()
+    return body or None
+
+
 def functions(path: str, text: str) -> list[tuple[str, tuple[str, ...]]]:
-    """Top-level functions in a file as (name, normalized body)."""
+    """Top-level (and private/internal Kotlin) functions in a file as (name, normalized body)."""
     python = path.endswith(".py")
+    kotlin = path.endswith(".kt")
     lines = strip_comments(text, python).splitlines()
     out = []
     for i, line in enumerate(lines):
-        name = definition_name(line)
+        name = definition_name(line, path)
         if not name or line.lstrip().startswith("class "):
+            continue
+        if kotlin:
+            if not re.search(r"\bfun\b", line):
+                continue
+            body = kotlin_body(lines, i)
+            if body:
+                out.append((name, normalize(body)))
             continue
         if python:
             start = next((j for j in range(i, min(i + 10, len(lines))) if lines[j].rstrip().endswith(":")), i)
@@ -168,7 +327,7 @@ def functions(path: str, text: str) -> list[tuple[str, tuple[str, ...]]]:
         chunk = "\n".join(lines[i:i + 400])
         opening = body_brace(chunk)
         head = chunk[:max(opening, 0)].splitlines()[1:]
-        if opening < 0 or len(head) > 4 or any(definition_name(h) for h in head):
+        if opening < 0 or len(head) > 4 or any(definition_name(h, path) for h in head):
             continue  # a one-line arrow or a declaration: its brace would be the next function's
         depth, quote, end = 0, "", -1
         for j in range(opening, len(chunk)):
@@ -212,21 +371,12 @@ def shingles(tokens: tuple[str, ...]) -> set[tuple[str, ...]]:
     return {tokens[i:i + 4] for i in range(len(tokens) - 3)}
 
 
-def similar_bodies(root: Path, new: set[tuple[str, str]]) -> list[str]:
-    """New functions whose bodies match an existing function in another file."""
+def similar_bodies(new: set[tuple[str, str]], tree_texts: dict[str, str]) -> list[str]:
+    """New functions whose bodies match an existing function in another file at the phase's end revision."""
     if not new:
         return []
     corpus: list[tuple[str, str, tuple[str, ...]]] = []
-    for path in git(root, "ls-files").splitlines():
-        if not is_source(path) or TEST_PATH.search(path):
-            continue
-        file = root / path
-        try:
-            if file.stat().st_size > 1_000_000:
-                continue
-            text = file.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
+    for path, text in tree_texts.items():
         for name, body in functions(path, text):
             if len(body) >= MIN_TOKENS and name not in COMMON:
                 corpus.append((path, name, body))
@@ -303,10 +453,27 @@ def log_kinds(lines: list[str]) -> list[str]:
     return kinds
 
 
+def nonblank(lines: list[str]) -> list[str]:
+    return [line.rstrip() for line in lines if line.strip()]
+
+
+def boxes(lines: list[str]) -> dict[str, bool]:
+    out: dict[str, bool] = {}
+    for line in lines:
+        item = CHECKLIST.match(line)
+        if item:
+            out[item.group(2)] = item.group(1) != " "
+    return out
+
+
 def ownership(root: Path, pid: str, plan_path: str | None,
-              commits: list[tuple[str, str, str, int]]) -> list[str]:
+              commits: list[tuple[str, str, str, int]],
+              pre_task_code: list[tuple[str, str, str, int]] | None = None,
+              first_tid: str = "") -> list[str]:
     """Who wrote what: the Log is append-only, and builders write only their own entries."""
     issues: list[str] = []
+    for sha, subject, _, _ in pre_task_code or []:
+        issues.append(f"{sha[:8]} {subject[:50]}: implementation committed before the first task ({first_tid})")
     if plan_path:
         added = git(root, "log", "--diff-filter=A", "--format=%H", "--", plan_path).split()
         if added:
@@ -314,8 +481,11 @@ def ownership(root: Path, pid: str, plan_path: str | None,
             approved = next((l.split(":", 1)[1].strip() for l in first if l.startswith("Approved:")), "pending")
             if approved != "pending":
                 issues.append(f"the plan was committed already approved ('{approved}'); approval is its own `{pid} Approve` commit")
-    last_ready = None
-    for sha, subject, _, when in commits:
+            elif any(re.match(rf"^{pid}-T\d{{2}}\b", c[1]) for c in commits):
+                has_approve = any(re.match(rf"^{pid} Approve\b", c[1]) for c in commits)
+                if not has_approve:
+                    issues.append(f"missing standalone `{pid} Approve` commit")
+    for sha, subject, _, _ in commits:
         is_task = bool(re.match(rf"^{pid}-T\d{{2}}\b", subject))
         short = f"{sha[:8]} {subject[:50]}"
         if is_task:
@@ -330,24 +500,30 @@ def ownership(root: Path, pid: str, plan_path: str | None,
             continue
         above_before, log_before = split_plan(before_text)
         above_after, log_after = split_plan(after_text)
-        if before_text is not None and log_after[:len(log_before)] != log_before:
+        nb_before, nb_after = nonblank(log_before), nonblank(log_after)
+        if before_text is not None and nb_after[:len(nb_before)] != nb_before:
             issues.append(f"{short}: edits earlier Log entries; the Log is append-only")
-            new_kinds = [k for k in log_kinds(log_after) if k not in log_kinds(log_before)]
+            delta = Counter(log_kinds(nb_after)) - Counter(log_kinds(nb_before))
+            new_kinds = list(delta.elements())
         else:
-            new_kinds = log_kinds(log_after[len(log_before):])
+            new_kinds = log_kinds(nb_after[len(nb_before):])
         unticked = [re.sub(r"^- \[[xX]\]", "- [ ]", line) for line in above_before]
-        if is_task and before_text is not None and [re.sub(r"^- \[[xX]\]", "- [ ]", l) for l in above_after] != unticked:
-            issues.append(f"{short}: a task commit edits the plan above the Log; builders only tick boxes")
+        if is_task and before_text is not None:
+            if [re.sub(r"^- \[[xX]\]", "- [ ]", l) for l in above_after] != unticked:
+                issues.append(f"{short}: a task commit edits the plan above the Log; builders only tick boxes")
+            tid = subject.split(" ", 1)[0]
+            before_boxes, after_boxes = boxes(above_before), boxes(above_after)
+            for t, after_done in after_boxes.items():
+                if t in before_boxes:
+                    if before_boxes[t] and not after_done:
+                        issues.append(f"{short}: reopens earlier ticked task {t}; a ticked task is never reopened")
+                    elif not before_boxes[t] and after_done and t != tid:
+                        issues.append(f"{short}: ticks {t} instead of its own task {tid}")
         if is_task:
             for kind in sorted(set(new_kinds) & NOT_BUILDERS):
                 issues.append(f"{short}: a task commit writes a '{kind}' entry; the reviewer or planner owns it")
         if "Ready" in new_kinds and ({"Review", "Outcome"} & set(new_kinds)):
             issues.append(f"{short}: Ready for review and the review in one commit; review in a session that didn't build")
-        if "Review" in new_kinds and last_ready is not None and when - last_ready < FAST_REVIEW_SECONDS:
-            issues.append(f"{short}: the review came {max(0, when - last_ready) // 60} min after Ready for review; "
-                          "a fresh review reruns the checks and reads the whole diff")
-        if "Ready" in new_kinds:
-            last_ready = when
     return issues
 
 
@@ -369,7 +545,19 @@ def collect(root: Path, pid: str) -> dict:
     task_commits = [c for c in commits if re.match(rf"^{pid}-T\d{{2}}\b", c[1])]
     if not task_commits:
         return {"error": f"no commits whose subject starts with '{pid}-T'"}
-    parents = git(root, "rev-list", "--parents", "-n", "1", task_commits[0][0]).split()
+    first_task_sha = task_commits[0][0]
+    first_tid = task_commits[0][1].split(" ", 1)[0]
+    pre_task_code: list[tuple[str, str, str, int]] = []
+    for c in commits:
+        if c[0] == first_task_sha:
+            break
+        if re.match(rf"^{pid} Plan\b", c[1]) and len(git(root, "rev-list", "--parents", "-n", "1", c[0]).split()) <= 1:
+            continue
+        changed = git(root, "show", "--name-only", "--format=", c[0]).splitlines()
+        if any(p and not is_docs(p) for p in changed):
+            pre_task_code.append(c)
+    anchor = pre_task_code[0][0] if pre_task_code else first_task_sha
+    parents = git(root, "rev-list", "--parents", "-n", "1", anchor).split()
     base = parents[1] if len(parents) > 1 else EMPTY_TREE
     end = commits[-1][0]  # the phase's last commit, so later work stays out of a finished phase
     span = end if base == EMPTY_TREE else f"{base}..{end}"
@@ -377,19 +565,22 @@ def collect(root: Path, pid: str) -> dict:
     plan_path, touches, tasks = read_plan(root, pid)
 
     touched = [p for p in git(root, "diff", "--name-only", base, end).splitlines() if p]
-    outside = [p for p in touched if touches and not is_docs(p) and not in_touches(p, touches)]
+    outside = [p for p in touched if touches and not is_docs(p) and not TEST_PATH.search(p) and not in_touches(p, touches)]
 
     task_issues = []
-    committed = set()
+    committed: Counter[str] = Counter()
     for _, subject, body, _ in task_commits:
         tid, _, title = subject.partition(" ")
-        committed.add(tid)
+        committed[tid] += 1
         if tasks and tid not in tasks:
             task_issues.append(f"{tid}: not a task in the plan")
         elif tasks and plain(title) != plain(tasks[tid][1]):
             task_issues.append(f"{tid}: subject differs from the plan ('{tasks[tid][1]}')")
         if not re.search(r"^Check:\s*\S", body, re.M):
             task_issues.append(f"{tid}: no Check: trailer")
+    for tid, count in committed.items():
+        if count > 1:
+            task_issues.append(f"{tid}: {count} commits share this task ID; keep one commit per task")
     for tid, (checked, _) in tasks.items():
         if checked and tid not in committed:
             task_issues.append(f"{tid}: checked in the plan but has no commit")
@@ -405,7 +596,7 @@ def collect(root: Path, pid: str) -> dict:
         if not line.startswith("+") or not current or SKIP_PATH.search(current) or is_docs(current):
             continue
         text = line[1:]
-        name = definition_name(text)
+        name = definition_name(text, current)
         if name and not TEST_PATH.search(current):
             new_functions.add((current, name))
             if comparable(name, current):
@@ -415,20 +606,17 @@ def collect(root: Path, pid: str) -> dict:
         if IDS.search(text):
             ids.append(f"{current}: {text.strip()[:80]}")
 
+    source_paths = [
+        path for path in git(root, "ls-tree", "-r", "--name-only", end).splitlines()
+        if is_source(path) and not TEST_PATH.search(path)
+    ]
+    tree_texts = read_tree_files(root, end, source_paths) if (new_defs or new_functions) else {}
+
     duplicates: dict[str, list[str]] = {}
     if new_defs:
-        for path in git(root, "ls-files").splitlines():
-            if SKIP_PATH.search(path) or TEST_PATH.search(path) or is_docs(path):
-                continue
-            file = root / path
-            try:
-                if file.stat().st_size > 1_000_000:
-                    continue
-                lines = file.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
-                continue
-            for line in lines:
-                name = definition_name(line)
+        for path, text in tree_texts.items():
+            for line in text.splitlines():
+                name = definition_name(line, path)
                 if name in new_defs and path != new_defs[name] and family(path) == family(new_defs[name]):
                     duplicates.setdefault(name, [])
                     if path not in duplicates[name]:
@@ -462,11 +650,11 @@ def collect(root: Path, pid: str) -> dict:
         "other_commits": [c for c in in_range if not re.match(rf"^\w+ {pid}([ -]|$)", c)],
         "outside_touches": outside,
         "task_issues": task_issues,
-        "ownership": ownership(root, pid, plan_path, commits),
+        "ownership": ownership(root, pid, plan_path, commits, pre_task_code, first_tid),
         "size": size,
         "growth": [text for _, text in sorted(growth, reverse=True)[:8]],
         "duplicates": {name: (new_defs[name], paths) for name, paths in duplicates.items()},
-        "similar": similar_bodies(root, new_functions),
+        "similar": similar_bodies(new_functions, tree_texts),
         "debug": debug,
         "ids": ids,
         "followups": followups,

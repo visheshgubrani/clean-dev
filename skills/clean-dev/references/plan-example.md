@@ -75,7 +75,7 @@ Manual:
 ## Log
 ````
 
-The planner also adds D012 to DECISIONS as `proposed (P07)` and commits both as `P07 Plan`. After the user says "approve P07", a `P07 Approve` commit sets `Approved: 2026-11-12 all` and the ROADMAP row to `approved`.
+The planner also adds D012 to DECISIONS as `proposed (P07)` and commits both as `P07 Plan`. After the user says "approve P07", a `P07 Approve` commit sets `Approved: 2026-11-12 all` and the ROADMAP row to `approved`, and the agent starts building T01 immediately in the same turn.
 
 ### What the planner left to the builder
 
@@ -112,18 +112,15 @@ Phase diff: `src/payments/refunds.ts` grew to 410 lines, one responsibility (ref
 - `src/payments/refunds.ts` `fmtRefund` — duplicates `formatMoney` in `src/lib/money.ts` — use the owner → fixed
 - no CSV export of refunds — new scope → backlog
 
-### Ready for review · 2026-11-14
-Full check → pass. P07-T04 only.
-
 ### Outcome · 2026-11-15
 Delivered: staff refunds, full and partial.
 Specs: checkout R6 changed, R9 added.
-Fix verified: P07-T04
+Fix: P07-T04
 Manual: pending: half refund on the provider's test account
 Backlog: +2
 ```
 
-- **Commits:** the review was its own commit (`P07 Review 1`), by a session that didn't build the phase. One fix task followed, and only its commit was checked.
+- **Commits:** the review was its own commit (`P07 Review 1`), by a fresh session that didn't build the phase. That reviewer fixed `P07-T04` in its own commit (`P07-T04 Fix review findings` with regression tests and checks) and closed immediately—no second `Ready for review` and no `Review 2`.
 - **Specs:** `checkout` R6 was rewritten and R9 added for the idempotency rule. The sequence diagram replaced the old flow. C3–C5 stayed in the plan, because their tests enforce them.
 - **Next:** the next phase that touches checkout cites `checkout R6`, and never reads P07.
 - **Manual check:** when the user runs it, a `### Manual · <date>` entry and a `P07 Done` commit finish the phase.

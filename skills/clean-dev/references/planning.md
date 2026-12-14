@@ -7,16 +7,16 @@ This file is for the model that plans. A builder follows [building.md](building.
 - **Before approval** you may inspect, reproduce, and write planning records: the plan, specs, TARGET, DECISIONS, and ROADMAP. You may not scaffold, install, change implementation or configuration, or deploy.
 - **Steps:**
   1. Write the plan with `Approved: pending`. Add its ROADMAP row as `planned` under the milestone whose exit it serves, and remove its outline from `## Next` (an empty Next is fine). If TARGET has a section for it, add the new ID to that heading.
-  2. Commit `P07 Plan`, with one line in the body answering each Docs check warning.
+  2. Commit `P07 Plan`, with one line in the body answering each new or worsened Docs check warning.
   3. Present the plan and the choices that need the user, and ask for approval.
-  4. On a yes, commit `P07 Approve`, which sets the `Approved:` line and the row's status. Then give the prompt `Use $clean-dev to build P07.`
+  4. On a yes, commit `P07 Approve` (which sets the `Approved:` line and the ROADMAP row to `approved`), then immediately switch to [building.md](building.md) and start T01 in the same turn. Stop after `P07 Approve` only if the user explicitly asked to only approve or to build in a separate session.
 - **Scope changes after approval** need approval before a builder runs them: a new task (other than the review fix task), or a change to approved requirements, contracts, decisions, or invariants. Edit the plan, append a `Changed` entry, and commit `P07 Changed`.
 
 ## Horizon and size
 
 - **ROADMAP `## Next`** outlines every foreseeable phase in 1–3 lines, unnumbered. An outline gets the next P-number when you write its plan.
 - **Detail only the next plan in each area.** Never plan against code that an unbuilt phase will create.
-- **One phase is one outcome you could demo:** 8 tasks or fewer, and about 500 words above the Log. The check flags plans past 1,000. If the user would approve part of it on its own, or it is bigger than that, it is two phases.
+- **One phase is one outcome you could demo:** 8 tasks or fewer, and about 500 words above the Log. The check flags plans past 1,000, and plans past 12 C-items. As a planning signal, if `Goal` needs more than 2 sentences, `In:` lists more than ~4 distinct capabilities, or the user would approve part of it on its own, split into independently demonstrable phases before writing tasks.
 - **Big work doesn't make big plans.**
   - Design that spans phases is written once, in TARGET, a spec, or DECISIONS.
   - A large outcome is a milestone with an exit test.
@@ -28,7 +28,7 @@ This file is for the model that plans. A builder follows [building.md](building.
 ## Read before you write
 
 - **Read** the specs the phase touches, the TARGET section it builds, the D and I entries around it, and the code at the seams.
-- **Write missing specs first.** If an area's behavior lives only in older plans, write its spec from the code first ([foundations.md](foundations.md) "Specs"). Never cite another plan's C-items.
+- **Write missing specs first.** If an area's behavior lives only in older plans, write its spec from the code first ([foundations.md](foundations.md) "Specs"). Never cite another plan's C-items. Never create an empty placeholder spec file (`docs/specs/<area>.md` with 0 rules) during planning; tag new areas `[slug new]` and let Close create the spec.
 - **Stop reading once you can state the seams and the failure cases.** Internals are the builder's.
 
 ## Requirements
@@ -71,9 +71,10 @@ The test: if two good engineers would do it differently and both would pass revi
 - **Size by expected diff:** about 400 changed non-test lines per task, and 2,500 per phase. The Phase diff flags past 600 and 3,000. A title that needs "and" twice is two tasks. *Seen:* 7 tasks carrying 8,695 inserted lines.
 - **Order:** contracts and data, pure logic, adapters, wiring and UI, then deleting the replaced path.
 - **Spikes** come first. A spike's `Done when:` holds its decision rule ("p95 < 200 ms → keep SQLite; otherwise block").
-- **Checkpoints are rare.** Use one only on a task whose seam later tasks copy, or on a static mock for new screens. A decision the user must make is a spike rule or a block, not a checkpoint.
+- **Checkpoints are rare.** Use one only on a task whose seam later tasks copy, or on a static mock for new screens. A `Checkpoint:` task is completed, ticked, and committed before pausing (never put "user signed off" inside `Done when:`); `blocked` is only when a task cannot finish and stays unchecked. A decision the user must make is a spike rule or a block, not a checkpoint.
+- **Never put a human-only hardware, keystore, or credential step into a build task.** It leaves the phase permanently `approved, blocked`; place it in `Acceptance → Manual` or as a pre-approval prerequisite.
 - **Never carry work across phases.** There is no T00, and pending manual checks keep a phase at `built`.
-- **`Touches:`** is optional. Set it when another phase may build at the same time. Phases build in parallel worktrees only when their areas don't overlap; a shared lockfile, schema, migrations, root config, or spec counts as overlap.
+- **`Touches:`** is optional. Omit `Touches:` when building sequentially; set it only when parallel worktrees may build concurrently (a shared lockfile, schema, migrations, root config, or spec counts as overlap).
 
 ## Fix plans
 
@@ -96,7 +97,7 @@ Use `Kind: research` when an experiment's result decides what to build (strategy
 ## Acceptance
 
 - **Auto:** commands and their expected results. Run each one that already works, and confirm that the rest name real tools.
-- **Manual:** only steps the user can perform, as action → expected. Say when a step needs credentials, devices, or a deploy.
+- **Manual:** only steps the user must perform, as action → expected (aim for 0–3 concise checks as a target, keeping any needed device, hardware, or live integration verification without duplicating Auto tests). Say when a step needs credentials, devices, or a deploy.
 
 ## Definition of Ready
 

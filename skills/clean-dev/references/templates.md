@@ -52,8 +52,8 @@ Every change follows the clean-dev skill (`~/.agents/skills/clean-dev`); load it
 - Run the Docs check before you finish.
 ```
 
-- **Where things live:** 15 concerns or fewer, one owner path each. Typical concerns are config, logging, errors and messages, database access, the HTTP client, validation, dates, money and numbers, pagination, hashing and IDs, serialization (canonical JSON, CSV), retries, and shared types.
-- **Workflow:** keep the block as written, pointing at the shared skill install rather than one agent's copy. Patterns, "When you change", and Gotchas stay at about 6 lines each.
+- **Where things live:** 15 concerns or fewer, one owner path each, ≤ 35 words per bullet. Typical concerns are config, logging, errors and messages, database access, the HTTP client, validation, dates, money and numbers, pagination, hashing and IDs, serialization (canonical JSON, CSV), retries, and shared types.
+- **Workflow:** keep the block as written, pointing at `~/.agents/skills/clean-dev` (never a hardcoded `/home/<user>/` or `/Users/<user>/` path, and never one agent's copy). Patterns (~6 max), "When you change", and Gotchas (~8 max) stay concise.
 
 ## docs/ROADMAP.md
 
@@ -285,6 +285,9 @@ Options: A) … B) …. Recommend A because ….
 ### Changed · 2026-11-13
 <The scope change, and who approved it>
 
+### Decision · 2026-11-13
+<The user's answer to a `→ user` review finding when scope/plan text stayed unchanged>
+
 ### Ready for review · 2026-11-14
 Full check → pass. Auto acceptance → pass. Docs check → 0 errors.
 Phase diff: <each flag, fixed or with a one-line reason>.
@@ -295,7 +298,7 @@ Phase diff: <each flag, fixed or with a one-line reason>.
 ### Outcome · 2026-11-15
 Delivered: <40 words or fewer>.
 Specs: <spec> R6 changed, R9 added.
-Fix verified: P07-T04
+Fix: P07-T04
 Manual: none | passed | pending: <which> | waived by the user: <which>
 Backlog: +N
 
@@ -303,7 +306,7 @@ Backlog: +N
 <Which check, run by whom> → passed | waived by the user
 ```
 
-Review entries have one finding per line, 50 words or fewer, each with exactly one route. An entry with no findings says `No findings.` or `Waived by the user.`
+Review entries have one finding per line, 50 words or fewer, each with exactly one route (one `Review 1` per phase—no `Review 2` or second `Ready for review`). An entry with no findings says `No findings.` or `Waived by the user.`
 
 ## Commits
 

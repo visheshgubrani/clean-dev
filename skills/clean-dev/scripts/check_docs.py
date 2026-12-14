@@ -38,9 +38,12 @@ AGENTS_WORDS = 700
 AGENTS_LINE = 250
 OWNER_BULLETS = 15
 OWNER_PATHS = 2
+OWNER_WORDS = 35
+SECTION_BULLETS = 10
 PLAN_WORDS = 1000
 FIX_WORDS = 400
 ITEM_WORDS = 60
+MAX_C_ITEMS = 12
 TITLE_WORDS = 10
 READ_ITEMS = 6
 ENTRY_WORDS = 80
@@ -62,7 +65,7 @@ MILESTONE = re.compile(r"^###\s+Milestone\s+(\d+)\b")
 EXIT_RESULT = re.compile(rf"^Exit result:\s*(pending|passed|waived)\b(?:\s+({DATE}))?", re.I)
 CHECKLIST = re.compile(r"^- \[([ xX])\] (P\d{2,3}-T\d{2})\s+(.+)$")
 BAD_TASK_ID = re.compile(r"^- \[[ xX]\] (P\d{1,3}-T\d+(?:\.\d+|[a-z]+)\b)")
-LOG_PHASE = re.compile(rf"^### (Baseline|Changed|Ready for review|Review \d+|Outcome|Manual){DASH}{DATE}\s*$")
+LOG_PHASE = re.compile(rf"^### (Baseline|Changed|Decision|Ready for review|Review \d+|Outcome|Manual){DASH}{DATE}\s*$")
 LOG_TASK = re.compile(rf"^### (P\d{{2,3}}-T\d{{2}}){DASH}(blocked|cleared|result){DASH}{DATE}\s*$")
 ROUTE = re.compile(r"(?:→|->)\s*(fixed|backlog|user|P\d{2,3}-T\d{2})\s*\.?\s*$")
 MANUAL = re.compile(r"^Manual:\s*(none|passed|pending|waived)\b", re.I)
@@ -91,7 +94,16 @@ TRACKER = re.compile(r"(gap|todo|known[-_ ]?issue|backlog)", re.I)
 NOT_A_PATH = set("<>*?{}$|:=,;()[]'\"")
 SOURCE_IDS = re.compile(r"\bP\d{1,3}-T\d{1,2}\b|\bD\d{3}\b|\bI\d{2}\b|\b[Pp]hase \d+\b|\b[Mm]ilestone \d+\b")
 SOURCE_EXT = re.compile(r"\.(py|pyi|ts|tsx|js|jsx|mjs|cjs|go|rs|rb|java|kt|swift|vue|svelte|sql|toml|ya?ml|sh)$")
-SOURCE_SKIP = re.compile(r"(^|/)(node_modules|vendor|dist|build|\.next|target|docs)/|\.min\.\w+$|\.d\.ts$|(^|/)[^/]*lock[^/]*$")
+LOCKFILE = (
+    r"(^|/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|"
+    r"Gemfile\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|flake\.lock|"
+    r"Podfile\.lock|go\.sum|gradle\.lockfile)$|\.lock$"
+)
+SOURCE_SKIP = re.compile(
+    rf"(^|/)(node_modules|vendor|dist|build|\.next|target|docs|kspCaches|generated)/"
+    rf"|\.min\.\w+$|\.d\.ts$|_Impl\.kt$|{LOCKFILE}"
+)
+ABS_HOME_PATH = re.compile(r"(?:/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/)")
 
 
 @dataclass
@@ -244,6 +256,8 @@ def check_agents(root: Path, r: Report) -> None:
         return
     lines = read_lines(path)
     check_text(path, lines, r, strict=True)
+    if any(ABS_HOME_PATH.search(line) for line in lines):
+        r.warn(path, "hardcoded home path; use '~/' so every machine and agent can run it")
     if words(lines) > AGENTS_WORDS:
         r.warn(path, f"{words(lines)} words; keep it to {AGENTS_WORDS} (move detail to ARCHITECTURE, a spec, or generated help)")
     long_lines = [line for line in lines if len(line) > AGENTS_LINE]
@@ -258,10 +272,18 @@ def check_agents(root: Path, r: Report) -> None:
     if len(owners) > OWNER_BULLETS:
         r.warn(path, f"'Where things live' has {len(owners)} bullets; list concerns ({OWNER_BULLETS} or fewer), "
                      "and put modules in the ARCHITECTURE module table")
+    wordy_owners = [line for line in owners if words(line) > OWNER_WORDS]
+    if wordy_owners:
+        r.warn(path, f"{len(wordy_owners)} owner line(s) exceed {OWNER_WORDS} words; keep each concern to one concise line: "
+                     f"'{wordy_owners[0][:50]}'")
     crowded = [line for line in owners if len([t for t in BACKTICK.findall(line) if "/" in t or "." in t]) > OWNER_PATHS]
     if crowded:
         r.warn(path, f"{len(crowded)} owner line(s) name more than {OWNER_PATHS} paths; one concern has one owner: "
                      f"'{crowded[0][:50]}'")
+    for sec in ("Patterns", "Gotchas"):
+        items = [line for line in found.get(sec, []) if line.startswith("- ")]
+        if len(items) > SECTION_BULLETS:
+            r.warn(path, f"'{sec}' has {len(items)} bullets; prune stale or enforced entries to {SECTION_BULLETS} or fewer")
     for name in ("CLAUDE.md", "GEMINI.md"):
         pointer = root / name
         if pointer.is_file() and "AGENTS.md" not in pointer.read_text(encoding="utf-8"):
@@ -323,6 +345,8 @@ def check_specs(root: Path, r: Report) -> dict[str, set[str]]:
         if long_rules:
             r.warn(path, f"{len(long_rules)} rule(s) over {RULE_WORDS} words; split each into smaller rules: "
                          f"{', '.join(long_rules[:6])}")
+        if "Rules" in found and not rules:
+            r.warn(path, "has no rules yet; create a spec when its first phase closes, not as an empty placeholder")
         specs[path.stem] = rules
     return specs
 
@@ -425,19 +449,26 @@ def check_roadmap(root: Path, r: Report) -> tuple[dict[str, Phase], list[Milesto
 
 # Plans
 
-def check_plan(path: Path, r: Report) -> Plan | None:
+def check_plan(path: Path, phases: dict[str, Phase], r: Report) -> Plan | None:
     name = PLAN_NAME.match(path.name)
     if not name:
         r.err(path, "filename must be P<NN>-kebab-slug.md")
         return None
     pid = name.group(1)
+    status = phases[pid].status if pid in phases else None
+    closed = status in (ALL_TASKS_DONE | {"dropped"})
     lines = read_lines(path)
     if not lines or not re.match(rf"^# {pid}\s+\S", lines[0]):
         r.err(path, f"first line must be '# {pid} <title>'")
     raw_fmt = header_value(lines, "Format")
-    if raw_fmt not in (None, "3", "4", "5"):
+    if raw_fmt is not None and raw_fmt.isdigit() and int(raw_fmt) > int(VERSION):
+        r.warn(path, f"uses 'Format: {raw_fmt}', newer than this script (v{VERSION}); update your clean-dev skill install")
+        fmt = 0
+    elif raw_fmt not in (None, "3", "4", "5"):
         r.err(path, f"unknown 'Format: {raw_fmt}' (write new plans as 'Format: 5')")
-    fmt = int(raw_fmt) if raw_fmt in ("4", "5") else 0
+        fmt = 0
+    else:
+        fmt = int(raw_fmt) if raw_fmt in ("4", "5") else 0
     approved_raw = header_value(lines, "Approved")
     approved: set[int] | None = None
     milestone = None
@@ -455,18 +486,18 @@ def check_plan(path: Path, r: Report) -> Plan | None:
     found = sections(body)
     kind = header_value(body, "Kind")
     plan = Plan(pid, path, fmt, kind, approved, milestone, {}, {}, {}, body)
-    checklist(plan, found.get("Tasks", []), r)
+    checklist(plan, found.get("Tasks", []), closed, r)
     if approved is not None:
         for tid, checked in plan.tasks.items():
             if checked and int(tid.split("-T")[1]) not in approved:
                 r.err(path, f"{tid} is checked but outside the Approved: range")
     if fmt:
-        check_structure(plan, found, log_at < len(lines), r)
-        plan.log = check_log(plan, log, r)
+        check_structure(plan, found, log_at < len(lines), closed, r)
+        plan.log = check_log(plan, log, closed, r)
     return plan
 
 
-def checklist(plan: Plan, body: list[str], r: Report) -> None:
+def checklist(plan: Plan, body: list[str], closed: bool, r: Report) -> None:
     """Checklist items with their indented fields. v4+ items need 'Done when:'."""
     current: str | None = None
     for line in body:
@@ -494,11 +525,11 @@ def checklist(plan: Plan, body: list[str], r: Report) -> None:
             r.err(plan.path, f"{tid}: number tasks from T01; never carry work into a phase as T00")
         if not any(line.startswith("Done when:") for line in lines):
             r.err(plan.path, f"{tid} needs an indented 'Done when:' line")
-    if len(plan.tasks) > MAX_TASKS:
+    if not closed and len(plan.tasks) > MAX_TASKS:
         r.warn(plan.path, f"{len(plan.tasks)} tasks; a phase is 8 tasks or fewer plus one review fix task, so split it")
 
 
-def check_structure(plan: Plan, found: dict[str, list[str]], has_log: bool, r: Report) -> None:
+def check_structure(plan: Plan, found: dict[str, list[str]], has_log: bool, closed: bool, r: Report) -> None:
     path, lines, kinds = plan.path, plan.lines, KINDS[plan.fmt]
     if plan.kind not in kinds:
         r.err(path, f"needs 'Kind: {' | '.join(kinds)}'")
@@ -510,16 +541,17 @@ def check_structure(plan: Plan, found: dict[str, list[str]], has_log: bool, r: R
             r.err(path, f"missing section '## {section}'")
     if not has_log:
         r.err(path, "missing section '## Log' (the plan's last section)")
-    if plan.fmt == 4 and len(lines) > PLAN_LINES:
-        r.warn(path, f"{len(lines)} lines above the Log; keep plans near 200 by stating seams and outcomes, not implementation")
-    for line in lines:
-        if PATH_LINE.search(line):
-            r.warn(path, f"line-number reference goes stale: '{line.strip()[:60]}'")
-        if BANNED_HEADING.match(line) or LETTERED.match(line):
-            r.warn(path, f"use tasks (PNN-TNN) or separate phases, not sub-units: '{line.strip()[:60]}'")
+    if not closed:
+        if plan.fmt == 4 and len(lines) > PLAN_LINES:
+            r.warn(path, f"{len(lines)} lines above the Log; keep plans near 200 by stating seams and outcomes, not implementation")
+        for line in lines:
+            if PATH_LINE.search(line):
+                r.warn(path, f"line-number reference goes stale: '{line.strip()[:60]}'")
+            if BANNED_HEADING.match(line) or LETTERED.match(line):
+                r.warn(path, f"use tasks (PNN-TNN) or separate phases, not sub-units: '{line.strip()[:60]}'")
 
 
-def check_log(plan: Plan, log: list[str], r: Report) -> list[Entry]:
+def check_log(plan: Plan, log: list[str], closed: bool, r: Report) -> list[Entry]:
     """Validate '### <entry> · <date>' entries and return them in order."""
     entries: list[Entry] = []
     current: Entry | None = None
@@ -540,34 +572,46 @@ def check_log(plan: Plan, log: list[str], r: Report) -> list[Entry]:
                 r.err(plan.path, f"log entry for unknown task {task.group(1)}")
             current = Entry(task.group(2), title, [])
         else:
-            r.warn(plan.path, f"unexpected log heading '{line[:60]}'")
+            if not closed:
+                r.warn(plan.path, f"unexpected log heading '{line[:60]}'")
             current = Entry("unknown", title, [])
         entries.append(current)
     kinds = [e.kind for e in entries]
     if kinds.count("Outcome") > 1:
         r.warn(plan.path, "more than one Outcome entry; the Log is append-only, so record later results as a Manual entry")
+    if plan.fmt == 5 and not closed:
+        if kinds.count("Review") > 1:
+            r.warn(plan.path, "more than one Review entry; clean-dev is one review, one fix task, then close (no review→fix→review loop)")
+        if kinds.count("Ready") > 1:
+            r.warn(plan.path, "more than one 'Ready for review' entry; after the review fix task, close directly without a second review")
     for entry in entries:
-        if plan.fmt == 4 and len(entry.body) > ENTRY_LINES:
+        if plan.fmt == 4 and not closed and len(entry.body) > ENTRY_LINES:
             r.warn(plan.path, f"log entry '{entry.title}' is over {ENTRY_LINES} lines")
         if plan.fmt == 5:
-            check_entry(plan, entry, r)
+            check_entry(plan, entry, closed, r)
     return entries
 
 
-def check_entry(plan: Plan, entry: Entry, r: Report) -> None:
+def check_entry(plan: Plan, entry: Entry, closed: bool, r: Report) -> None:
     """Format 5 rules for Review and Outcome entries."""
     if entry.kind == "Review":
         findings = [line for line in entry.body if line.startswith("- ")]
-        if not findings and not any(s in " ".join(entry.body) for s in ("No findings.", "Waived by the user.")):
+        if not closed and not findings and not any(s in " ".join(entry.body) for s in ("No findings.", "Waived by the user.")):
             r.warn(plan.path, f"'{entry.title}' lists no findings; write 'No findings.' or 'Waived by the user.'")
+        fix_targets: set[str] = set()
         for line in findings:
             route = ROUTE.search(line)
             if not route:
                 r.err(plan.path, f"review line needs one route (→ fixed | → {plan.pid}-TNN | → backlog | → user): '{line[:60]}'")
-            elif route.group(1).startswith("P") and route.group(1) not in plan.tasks:
-                r.err(plan.path, f"review line routes to {route.group(1)}, which is not a task of {plan.pid}")
-            if words(line) > REVIEW_LINE_WORDS:
+            elif route.group(1).startswith("P"):
+                if route.group(1) not in plan.tasks:
+                    r.err(plan.path, f"review line routes to {route.group(1)}, which is not a task of {plan.pid}")
+                else:
+                    fix_targets.add(route.group(1))
+            if not closed and words(line) > REVIEW_LINE_WORDS:
                 r.warn(plan.path, f"a {words(line)}-word review line; one finding per line, {REVIEW_LINE_WORDS} words or fewer")
+        if len(fix_targets) > 1:
+            r.err(plan.path, f"'{entry.title}' routes findings to multiple fix tasks ({', '.join(sorted(fix_targets))}); collect them into one fix task")
     elif entry.kind == "Outcome":
         text = "\n".join(entry.body)
         if not re.search(r"^Delivered:", text, re.M):
@@ -576,11 +620,11 @@ def check_entry(plan: Plan, entry: Entry, r: Report) -> None:
             r.err(plan.path, "the Outcome needs 'Manual: none | passed | pending: <which> | waived by the user: <which>'")
 
 
-def check_plans(root: Path, r: Report) -> dict[str, Plan]:
+def check_plans(root: Path, phases: dict[str, Phase], r: Report) -> dict[str, Plan]:
     plans: dict[str, Plan] = {}
     folder = root / "docs" / "plans"
     for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
-        plan = check_plan(path, r)
+        plan = check_plan(path, phases, r)
         if plan:
             if plan.pid in plans:
                 r.err(path, f"second plan file for {plan.pid}")
@@ -597,9 +641,14 @@ def check_budgets(plan: Plan, r: Report) -> None:
                      f"phases into a spec or TARGET, or split the phase")
     if plan.kind == "fix" and (size > FIX_WORDS or len(plan.tasks) > FIX_TASKS):
         r.warn(path, f"a fix plan is {FIX_TASKS} tasks and {FIX_WORDS} words or fewer; a bigger change is a phase")
+    c_count = 0
     for line in sections(plan.lines).get("Requirements", []):
-        if re.match(r"^C\d+\.", line) and words(line) > ITEM_WORDS:
-            r.warn(path, f"{line.split('.')[0]} is {words(line)} words; state one observable behavior in {ITEM_WORDS} or fewer")
+        if re.match(r"^C\d+\.", line):
+            c_count += 1
+            if words(line) > ITEM_WORDS:
+                r.warn(path, f"{line.split('.')[0]} is {words(line)} words; state one observable behavior in {ITEM_WORDS} or fewer")
+    if plan.fmt == 5 and c_count > MAX_C_ITEMS:
+        r.warn(path, f"{c_count} requirements; past {MAX_C_ITEMS} usually means two phases — consider splitting")
     read = [item for item in (header_value(plan.lines, "Read") or "").split(",") if item.strip()]
     if len(read) > READ_ITEMS:
         r.warn(path, f"Read: lists {len(read)} items; name the {READ_ITEMS} or fewer this phase can't be built without")
@@ -751,11 +800,15 @@ def cross_check(root: Path, phases: dict[str, Phase], milestones: list[Milestone
             kinds = plan.kinds
             if status in ALL_TASKS_DONE and "Review" not in kinds:
                 r.err(plan.path, f"{pid} is {status} but its Log has no Review entry (a waived review is recorded as one)")
+            if plan.fmt == 5 and status in ALL_TASKS_DONE and "Outcome" not in kinds:
+                r.err(plan.path, f"{pid} is {status} but its Log has no Outcome entry")
             if "Outcome" in kinds and status not in ALL_TASKS_DONE:
                 r.err(roadmap, f"{pid} has an Outcome entry but ROADMAP says {status}")
+            if (status in ALL_TASKS_DONE or "Outcome" in kinds) and unresolved_user_findings(plan):
+                r.err(plan.path, f"{pid} has an unresolved '→ user' finding; record the user's answer in a Changed or Decision entry before Outcome")
             if status == "approved" and all_done and "Ready" not in kinds:
                 r.warn(plan.path, f"{pid} has every task checked but no 'Ready for review' entry")
-            if plan.fmt == 5 and status == "done" and manual_pending(plan):
+            if status == "done" and manual_pending(plan):
                 r.err(roadmap, f"{pid} is done but its manual checks are pending; append "
                                "'### Manual · <date>' with passed or waived first")
         elif status == "approved" and all_done:
@@ -773,17 +826,38 @@ def cross_check(root: Path, phases: dict[str, Phase], milestones: list[Milestone
 
 
 def manual_pending(plan: Plan) -> bool:
-    """True when the Outcome left manual checks pending and no later Manual entry settled them."""
+    """True when Outcome or a later Manual entry still leaves checks pending."""
     state = None
     for entry in plan.log:
         if entry.kind == "Outcome":
             for line in entry.body:
                 match = MANUAL.match(line)
                 if match:
-                    state = match.group(1).lower()
-        elif entry.kind == "Manual" and re.search(r"\b(passed|waived)\b", " ".join(entry.body), re.I):
-            state = "passed"
+                    state = "pending" if re.search(r"\bpending\b", line, re.I) else match.group(1).lower()
+        elif entry.kind == "Manual":
+            text = " ".join(entry.body)
+            if re.search(r"\bpending\b", text, re.I):
+                state = "pending"
+            elif re.search(r"\b(passed|waived)\b", text, re.I):
+                state = "passed"
     return state == "pending"
+
+
+def unresolved_user_findings(plan: Plan) -> bool:
+    """True if a Review routed a finding to user and no Changed or Decision entry settled it before Outcome."""
+    pending_user = False
+    for entry in plan.log:
+        if entry.kind == "Review":
+            for line in entry.body:
+                if line.startswith("- "):
+                    route = ROUTE.search(line)
+                    if route and route.group(1) == "user":
+                        pending_user = True
+        elif entry.kind in ("Changed", "Decision"):
+            pending_user = False
+        elif entry.kind == "Outcome" and pending_user:
+            return True
+    return pending_user
 
 
 def check_citations(root: Path, phases: dict[str, Phase], plans: dict[str, Plan],
@@ -826,7 +900,7 @@ def lint(root: Path) -> Report:
     spec_files = sorted((root / "docs" / "specs").glob("*.md"))
     check_paths(root, [root / "AGENTS.md", root / "docs" / "ARCHITECTURE.md", *spec_files], r)
     phases, milestones = check_roadmap(root, r)
-    plans = check_plans(root, r)
+    plans = check_plans(root, phases, r)
     decisions = check_decisions(root, r)
     cross_check(root, phases, milestones, plans, decisions, r)
     check_citations(root, phases, plans, decisions, invariants, specs, r)

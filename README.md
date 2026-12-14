@@ -1,6 +1,6 @@
 # Clean Dev
 
-A lean agent skill for building applications in small approved steps, with engineering records that stay true. A planner decides what must hold, a builder decides how, and a reviewer who didn't build it reads the real diff once. Two scripts check what prose can't enforce.
+A lean agent skill for building applications in small approved steps, with engineering records that stay true. A planner decides what must hold, a builder decides how, and a fresh reviewer reads the real diff once, executes any consolidated fix task, and closes directly. Two scripts check what prose can't enforce.
 
 - **Foundations once.** Constraints and stack decisions with their tradeoffs; an as-built architecture with an enforced import direction; living specs per area; one owner per concern; and, for rewrites, a target design that shrinks as phases build it. Plans cite these records instead of copying them.
 - **Three lanes, sized to the work.**
@@ -11,7 +11,7 @@ A lean agent skill for building applications in small approved steps, with engin
   Research plans cover experiments whose result decides what to build. Milestones group phases behind an exit test.
 - **Plans state the change, not the code.** Requirements are tagged against spec rules, contracts are exact only where a seam changes, and choices carry the alternative they rejected. The budgets are in words.
 - **Git is the audit trail.** Each task is one commit whose trailers record the check that ran, the builder's choices, and follow-ups. The plan's append-only Log holds only what git can't.
-- **Independent review, once.** The reviewer reruns the checks, fixes trivial findings inline, sends the rest to one fix task, verifies that diff alone, and closes the phase.
+- **Independent review, once.** After `Ready for review`, a fresh reviewer reruns the checks, fixes trivial findings inline, executes at most one consolidated fix task with automated verification, and closes the phase directly—no `review → fix → review` loop.
 - **Hard on integrity, flexible on judgment.**
   - *Errors:* missing records, bad IDs or routes, reviews that aren't independent, edited Logs.
   - *Warnings:* budgets, diff size, growing files, duplicate helpers. The agent fixes each one or answers it in one line.
@@ -30,23 +30,32 @@ The CLI lets you choose your coding agents, and links one shared install into ea
 ## The loop
 
 ```mermaid
-flowchart LR
-  P[Plan] --> A{Approve · you}
-  A --> B[Build<br/>one commit per task]
-  B --> R[Review + close<br/>a session that didn't build]
-  R -->|clean| D[built / done]
-  R -->|findings| X[One fix task]
-  X --> V[Verify that diff + close]
-  V --> D
+flowchart TD
+  P[Plan] --> A{User approval}
+  A -->|Approved| B[Build immediately]
+  B --> T[Implement, test and commit each task]
+  T --> R[Ready for review]
+  R --> V[Fresh reviewer · Review 1]
+  V -->|Clean or trivial fixes| C[Close]
+  V -->|Actionable findings| F[One fix task]
+  V -->|Decision required| U[User decision]
+  U -->|Fix required| F
+  U -->|Resolved| C
+  F --> Q[Regression tests and acceptance checks]
+  Q -->|Pass| C
+  Q -->|Blocked| D[Resolve blocker within existing task]
+  D --> F
+  C --> M{Manual checks pending?}
+  M -->|Yes| H[built]
+  M -->|No| E[done]
+  H -->|Passed or waived| E
 ```
 
 | Step | Model | Prompt |
 | --- | --- | --- |
 | Plan | strong | `Use $clean-dev to plan the next phase: <what you want>.` |
-| Approve | you | `Approve P07.`, `Approve P07 T01–T04.`, or `Approve milestone 3.` |
-| Build | any | `Use $clean-dev to build P07.` |
-| Review and close | strong, new session or subagent | `Use $clean-dev to review P07.` |
-| Fix, if needed | any | `Use $clean-dev to build P07 T05.`, then review again; the second review checks only the fix |
+| Approve & build | you → builder | `Approve P07.`, `Approve P07 T01–T04.`, or `Approve milestone 3.` (commits `P07 Approve` and starts building immediately) |
+| Review, fix & close | strong, fresh subagent or session | Auto-spawned by builder after `Ready for review`, or `Use $clean-dev to review P07.` (runs `Review 1`, executes the single fix task if needed, and closes) |
 
 **Milestone approval** is for long agentic runs. The agent plans, builds, reviews (with a fresh subagent) and closes each phase of the milestone in turn. It stops on:
 - a block;
@@ -90,29 +99,33 @@ python3 <path-to-skill>/scripts/phase_diff.py P07 [root]       # builder pre-fli
 - missing records or the AGENTS.md Workflow block;
 - bad phase or task IDs, and decimal or lettered tasks;
 - approval, status, and Log contradictions;
-- review lines without exactly one valid route;
-- a phase marked done while its manual checks are pending;
+- review lines without exactly one valid route, or routing to multiple fix tasks;
+- unresolved `→ user` findings or missing `Outcome` before closing;
+- a phase marked done while its manual checks are pending (including partial `passed: … pending: …`);
 - citations of rules, decisions, or invariants that don't exist;
 - missing code paths;
 - TARGET sections for phases already built.
 
 It warns on what needs a decision:
-- word budgets for plans, requirements, task titles, specs, rules, AGENTS.md, ARCHITECTURE, decisions, and Log entries;
+- word budgets for plans (> 12 requirements, > 1,000 words), requirement/task sizes, specs, rules, AGENTS.md (wordy owner bullets, > 10 patterns/gotchas, hardcoded home paths), ARCHITECTURE, decisions, and Log entries;
+- empty placeholder specs with 0 rules;
+- multiple `Review` or `Ready for review` entries on active Format 5 plans;
 - owner lists that became module indexes;
 - numbered phases with no plan;
 - later milestones started before an earlier exit;
 - decisions proposed for unplanned phases;
 - stray gap or TODO lists;
-- plan IDs in source.
+- plan IDs in source (scanning real source files like `Clock.kt`, skipping only actual lockfiles).
+- Closed plans (`built`, `done`, `dropped`) skip noisy style warnings while keeping all integrity errors.
 
 **`phase_diff.py`** prints the phase's BASE commit and flags:
-- who wrote what: task commits that write the reviewer's or planner's entries or records, edits to the append-only Log, a plan committed already approved, and a review that shares a commit with Ready for review or follows it within minutes;
+- who wrote what: pre-task implementation commits (expanding `BASE` to catch them), missing standalone `Approve` commits, task commits that tick another task or reopen an earlier one, task commits that write the reviewer's or planner's entries or records, edits to the append-only Log (ignoring blank-line formatting diffs), a plan committed already approved, and a review that shares a commit with Ready for review;
 - task and phase diffs past 600 and 3,000 non-test lines;
 - files that grew past 400 lines;
-- new names and new function bodies that duplicate existing code, so a helper renamed from `hash` to `tokenHash` still matches;
+- new names and new function bodies (including Kotlin `=` expression and `{}` bodies) that duplicate existing code at the phase's ending revision, so a helper renamed from `hash` to `tokenHash` still matches;
 - debug statements and IDs in code;
-- files outside `Touches:`;
-- task commits that don't match the plan;
+- non-test files outside `Touches:`;
+- duplicate task IDs and task commits that don't match the plan;
 - `Follow-up:` trailers.
 
 Tests: `python3 -m unittest discover -s tests`.
