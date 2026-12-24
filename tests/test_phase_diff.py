@@ -14,6 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "skills" / "clean-dev" / "scripts"))
 import phase_diff  # noqa: E402
+from _common import TEST_PATH  # noqa: E402
 
 PLAN = """# P01 Refunds
 
@@ -95,9 +96,9 @@ class PhaseDiffTest(unittest.TestCase):
         self.assertIn("New names already defined elsewhere", out.getvalue())
 
 
-PLAN5 = """# P02 Refund emails
+PLAN6 = """# P02 Refund emails
 
-Format: 5
+Format: 6
 Kind: feature
 Approved: pending
 Depends on: none
@@ -113,8 +114,22 @@ Touches: `src/mail/*.ts`
 """
 
 
-class PhaseDiffV5Test(unittest.TestCase):
-    """Ownership, size, growth, and similar bodies, each against a fresh repo."""
+ROADMAP = """# Roadmap
+
+| ID | Phase | Status | Plan |
+| --- | --- | --- | --- |
+| P02 | Refund emails | planned | [plan](plans/P02-refund-emails.md) |
+| P03 | Later | planned | [plan](plans/P03-later.md) |
+"""
+HELPER = "export function sendRefund(id: string) {\n  return id\n}\n"
+
+
+def long_function(name, lines, params="id: string"):
+    return f"export function {name}({params}) {{\n" + "".join(f"  step{n}(id)\n" for n in range(lines - 2)) + "}\n"
+
+
+class PhaseChecksTest(unittest.TestCase):
+    """Ownership, approval, size, functions, tests, and similar bodies, each against a fresh repo."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -125,8 +140,9 @@ class PhaseDiffV5Test(unittest.TestCase):
                    "  const digest = createHash('sha256').update(token).digest('hex')\n"
                    "  return digest.slice(0, 32)\n}\n")
         self.commit("Initial")
-        self.write("docs/plans/P02-refund-emails.md", PLAN5)
+        self.write("docs/plans/P02-refund-emails.md", PLAN6)
         self.commit("P02 Plan")
+        self.write("docs/ROADMAP.md", ROADMAP)
         self.edit_plan("Approved: pending", "Approved: 2026-11-01 all")
         self.commit("P02 Approve")
 
@@ -136,6 +152,9 @@ class PhaseDiffV5Test(unittest.TestCase):
     def git(self, *args):
         subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                         "-c", "commit.gpgsign=false", *args], cwd=self.root, check=True, capture_output=True)
+
+    def output(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
 
     def write(self, rel, text):
         path = self.root / rel
@@ -180,7 +199,7 @@ class PhaseDiffV5Test(unittest.TestCase):
         self.assertEqual(data["similar"], [])
 
     def test_plan_committed_already_approved(self):
-        self.write("docs/plans/P03-later.md", PLAN5.replace("P02", "P03").replace("Approved: pending", "Approved: 2026-11-01 all"))
+        self.write("docs/plans/P03-later.md", PLAN6.replace("P02", "P03").replace("Approved: pending", "Approved: 2026-11-01 all"))
         self.commit("P03 Plan")
         self.write("src/mail/later.ts", "export const later = 1\n")
         self.git("add", "-A")
@@ -229,7 +248,7 @@ class PhaseDiffV5Test(unittest.TestCase):
         self.log("\n### Ready for review · 2026-11-02\nFull check → pass.\n")
         self.commit("P02 Ready for review")
         self.edit_plan("\n## Log", "- [ ] P02-T03 Fix review findings\n  Done when: Review 1 fixed.\n\n## Log")
-        self.log("\n### Review 1 · 2026-11-02\n- `src/mail/refund.ts` `sendRefund` — handle empty id — validate → P02-T03\n")
+        self.log("\n### Review · 2026-11-02\nBy: fresh subagent\n- `src/mail/refund.ts` `sendRefund` — handle empty id — validate → P02-T03\n")
         self.commit("P02 Review 1")
         self.write("src/mail/refund.ts", "export function sendRefund(id: string) {\n  if (!id) throw new Error('bad')\n  return id\n}\n")
         self.edit_plan("- [ ] P02-T03", "- [x] P02-T03")
@@ -265,16 +284,108 @@ class PhaseDiffV5Test(unittest.TestCase):
         self.assertTrue(any("ticks P02-T02 instead of its own task P02-T01" in i for i in issues), issues)
         self.assertTrue(any("reopens earlier ticked task P02-T01" in i for i in issues), issues)
 
-    def test_missing_standalone_approve_commit_flagged(self):
-        self.write("docs/plans/P03-later.md", PLAN5.replace("P02", "P03"))
+    # Approval: its own commit, or part of the first task it covers
+
+    def later_phase(self, first_task, message="P03-T01 Send the `refund` email\n\nCheck: x"):
+        """Plan P03 without approving it, then commit its first task after `first_task` edits the plan and ROADMAP."""
+        plan, roadmap = self.root / "docs/plans/P03-later.md", self.root / "docs/ROADMAP.md"
+        self.write("docs/plans/P03-later.md", PLAN6.replace("P02", "P03"))
         self.commit("P03 Plan")
-        p = self.root / "docs/plans/P03-later.md"
-        p.write_text(p.read_text().replace("Approved: pending", "Approved: 2026-11-01 all"))
-        self.commit("P03 Plan")
-        self.write("src/mail/later.ts", "export const later = 1\n")
-        self.commit("P03-T01 Send the `refund` email\n\nCheck: x")
-        issues = phase_diff.collect(self.root, "P03")["ownership"]
-        self.assertTrue(any("missing standalone `P03 Approve` commit" in i for i in issues), issues)
+        plan.write_text(first_task(plan.read_text()).replace("- [ ] P03-T01", "- [x] P03-T01"))
+        roadmap.write_text(first_task(roadmap.read_text()))
+        self.write("src/mail/later.ts", HELPER)
+        self.write("tests/mail/later.test.ts", "test('x', () => {})\n")
+        self.commit(message)
+        return phase_diff.collect(self.root, "P03")["ownership"]
+
+    def test_first_task_records_its_approval(self):
+        self.assertEqual(self.later_phase(lambda text: text.replace("Approved: pending", "Approved: 2026-11-01 T01–T02")
+                                          .replace("| P03 | Later | planned |", "| P03 | Later | approved |")), [])
+
+    def test_task_without_approval(self):
+        issues = self.later_phase(lambda text: text)
+        self.assertTrue(any("P03-T01 isn't in the plan's Approved: range" in i for i in issues), issues)
+
+    def test_task_may_change_only_its_own_roadmap_row(self):
+        issues = self.later_phase(lambda text: text.replace("Approved: pending", "Approved: 2026-11-01 all")
+                                  .replace("| P02 | Refund emails | planned |", "| P02 | Refund emails | approved |"))
+        self.assertTrue(any("edits docs/ROADMAP.md" in i for i in issues), issues)
+
+    def test_approved_task_may_not_change_the_approval(self):
+        self.edit_plan("Approved: 2026-11-01 all", "Approved: 2026-11-02 all")
+        self.task({"src/mail/refund.ts": HELPER})
+        self.assertTrue(any("edits the plan above the Log" in i for i in self.data()["ownership"]))
+
+    # Before the last task is committed
+
+    def test_staged_task_is_checked_and_nothing_moves(self):
+        self.write("src/mail/refund.ts", HELPER + "console.log('sent')\n")
+        self.write("tests/mail/refund.test.ts", "test('x', () => {})\n")
+        self.edit_plan("- [ ] P02-T01", "- [x] P02-T01")
+        self.git("add", "-A")
+        self.write("src/mail/forgotten.ts", "export const x = 1\n")
+        before = self.output("status", "--porcelain"), self.output("for-each-ref"), self.output("rev-parse", "HEAD")
+        data = phase_diff.collect(self.root, "P02", staged=True)
+        self.assertEqual(data["task_commits"], 1)
+        self.assertEqual(data["task_issues"], [])  # its Check: trailer comes with the commit
+        self.assertTrue(any("console.log" in d for d in data["debug"]), data["debug"])
+        self.assertEqual(data["unstaged"], ["src/mail/forgotten.ts"])
+        self.assertEqual(before, (self.output("status", "--porcelain"), self.output("for-each-ref"), self.output("rev-parse", "HEAD")))
+
+    def test_staged_needs_a_ticked_task(self):
+        self.write("src/mail/refund.ts", HELPER)
+        self.git("add", "-A")
+        self.assertIn("tick its box", phase_diff.collect(self.root, "P02", staged=True)["error"])
+
+    # One preparation commit per task, for a reshape too big to sit inside it
+
+    def test_one_prep_commit_per_task(self):
+        self.write("src/lib/hash.ts", (self.root / "src/lib/hash.ts").read_text().replace("digest.slice", "digest.substring"))
+        self.commit("P02-T01 prep: split the hash helper\n\nCheck: vitest → 2 passed")
+        self.task({"src/mail/refund.ts": HELPER, "tests/mail/refund.test.ts": "test('x', () => {})\n"})
+        data = self.data()
+        self.assertEqual((data["task_issues"], data["ownership"], data["untested"]), ([], [], []))
+        self.write("src/mail/more.ts", "export const a = 1\n")
+        self.commit("P02-T01 prep: again\n\nCheck: x")
+        self.assertTrue(any("2 prep commits" in i for i in self.data()["task_issues"]))
+
+    # Functions and tests
+
+    def test_long_functions(self):
+        self.write("src/mail/old.ts", long_function("grew", 90) + long_function("steady", 90) + long_function("shrank", 120))
+        self.commit("Add old code")
+        self.task({"src/mail/old.ts": long_function("grew", 100) + long_function("steady", 95) + long_function("shrank", 90),
+                   "src/mail/new.ts": long_function("fresh", 81) + long_function("fine", 80)})
+        self.assertEqual(self.data()["functions"], ["grew is 90 → 100 lines  src/mail/old.ts", "fresh is 81 lines, new  src/mail/new.ts"])
+
+    def test_moved_function_is_not_new(self):
+        self.write("src/mail/old.ts", long_function("moved", 90))
+        self.commit("Add old code")
+        self.task({"src/mail/old.ts": "", "src/mail/new.ts": long_function("moved", 90)})
+        self.assertEqual(self.data()["functions"], [])
+
+    def test_many_parameters(self):
+        wide = ", ".join(f"p{n}: string" for n in range(8))
+        self.task({"src/mail/new.ts": f"export function wide({wide}) {{\n  return p0\n}}\nexport function props({{ a, b, c, d, e, f, g, h }}: Props) {{\n  return a\n}}\n"})
+        self.assertEqual(self.data()["functions"], ["wide takes 8 parameters  src/mail/new.ts"])
+
+    def test_task_that_changes_logic_without_a_test(self):
+        self.task({"src/mail/refund.ts": long_function("sendRefund", 30)})
+        self.assertEqual(self.data()["untested"], ["P02-T01 changes 30 lines of code and no test"])
+
+    def test_test_files_that_v5_missed(self):
+        for path in ("app/src/androidTest/kotlin/SendTest.kt", "app/src/SendTest.kt", "Sources/SendTests.swift"):
+            with self.subTest(path=path):
+                self.assertTrue(TEST_PATH.search(path))
+        self.assertFalse(TEST_PATH.search("src/Latest.kt"))
+
+    def test_followup_none_is_ignored(self):
+        self.task({"src/mail/refund.ts": HELPER}, "P02-T01 Send the refund email\n\nCheck: x\nFollow-up: none")
+        self.assertEqual(self.data()["followups"], [])
+
+    def test_percentile_is_not_a_phase_id(self):
+        self.task({"src/mail/refund.ts": "// P95 latency\n" + HELPER})
+        self.assertEqual(self.data()["ids"], [])
 
     def test_duplicates_checked_against_end_revision_not_working_tree(self):
         self.task({"src/mail/refund.ts": "export function uniqueHelper(id: string) {\n  return id.trim().toLowerCase()\n}\n"})
@@ -400,7 +511,7 @@ class PhaseDiffV5Test(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(phase_diff.main(["x", "P02", str(self.root)]), 0)
-        self.assertIn("clean-dev phase_diff v5", out.getvalue())
+        self.assertIn("clean-dev phase_diff v6", out.getvalue())
 
 
 if __name__ == "__main__":

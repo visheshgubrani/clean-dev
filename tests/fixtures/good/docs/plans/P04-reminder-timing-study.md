@@ -1,6 +1,6 @@
 # P04 Reminder timing study
 
-Format: 5
+Format: 6
 Kind: research
 Approved: 2026-11-02 all
 Depends on: P01
