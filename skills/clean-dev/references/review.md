@@ -1,130 +1,82 @@
 # Review and close
 
-Run this when the plan's last Log entry is `Ready for review`, or when the user asks. Review the real diff once (`Review 1`), route each finding, execute the single consolidated fix task (if any), verify with automated checks, and close directly. Never run a second review loop.
+One review, one fix task, then close. There is no second round, and a fix plan gets the same single pass.
 
-## 0. Independence
+**You must not have built this phase.** If this session wrote any of its tasks, hand it to a fresh subagent with only `Use $clean-dev to review P07.` *Seen: three phases in a row, self-reviewed or waived, with no findings at all.* If the user waives the review, log `By: waived by the user` and go to Close.
 
-- **Independence applies when entering `Review 1`.** If this session wrote any of the phase's planned implementation task commits (`T01..Tk`), stop and hand off (`Use $clean-dev to review P07.`, or spawn a fresh reviewer subagent with only that prompt). A review by the building session doesn't count.
-- **Who counts as fresh:** a new session, or a subagent the builder starts with only that prompt. It sees the plan and the diff, not the builder's reasoning.
-- **Once a fresh reviewer completes `Review 1`**, that same reviewer session executes `P07-T0N Fix review findings` (if any) and `P07 Close`—it does not disqualify itself by implementing the fix task.
-- **If the user waives review,** append `### Review 1 · <date>` with `Waived by the user.` and close, so the skip is visible.
-- *Seen:* last task, Ready, Review, and Close committed in the same minute. A second review later found 14 real issues, including a leaked database password.
+## 1. Look for yourself
 
-## 1. Gather
+1. **Run the Full check and the Auto acceptance.** The builder's `Check:` lines are claims.
+2. **Read the plan's requirements,** and before you see the code, list what could go wrong: bad input, repeats and races, timeouts, day boundaries, old data, empty and error states.
+3. **Run `phase_diff.py P07`.** It prints the BASE commit and flags what a script can see.
+4. **Read the diff** (`git diff <BASE> <end>`), then the tests, then the commit messages, against your list.
 
-```bash
-python3 <skill>/scripts/phase_diff.py P07     # the Phase diff command in AGENTS.md
-```
+## 2. Ask of the diff
 
-It prints the BASE commit and flags:
-- who wrote what;
-- the size of tasks and of the phase;
-- files that grew past 400 lines;
-- names and bodies that duplicate existing code;
-- IDs in code and debug statements;
-- files outside `Touches:`;
-- task commits that don't match the plan;
-- the `Follow-up:` trailers.
-
-Then:
-1. **Rerun the Full check and the Auto acceptance yourself.** The builder's `Check:` lines are claims; your run is evidence.
-2. **Predict before you read.** From the requirements and the risk checklist, list the failure cases that must be tested.
-3. **Read the diff file by file** (`git diff <BASE> <end>`), then the trail (`git log --format='%s%n%b' <BASE>..<end>`), then the tests, against your list.
-
-## 2. Check
-
-- **Coverage:** every C-item and every risk item that applies has a test or an acceptance step. Compare against your list, not the builder's.
-- **Correctness:** the code does what the requirements say, including the edge cases.
-- **Seams:** contracts match the Design exactly.
-- **Architecture:**
-  - owners are used;
-  - imports follow ARCHITECTURE's direction;
-  - edges stay thin, with no pass-through layers;
-  - invariants hold, including lock order.
-- **Duplication:** each Phase diff duplicate is either intended (say why) or a finding.
-- **Complexity:**
-  - the lean-code rules hold: no interface with one implementation, no dead code, no shims;
-  - no formatting compressed to fit a budget;
-  - no file that grew a second responsibility.
-- **The builder's answers:** accept each `Choices:` line and each answer in `Ready for review`, or make it a finding. Reject vague growth answers (`"worth a look"`): require either a split in `P07-T0N` or a named single responsibility.
-- **Records:**
-  - the builder updated commands, owners, module rows, and stale comments;
-  - it didn't edit records it doesn't own;
-  - no IDs went into code.
+- **Is it right?** Each requirement and each failure on your list has a test that would fail without the code. Contracts match the Design exactly.
+- **Did it consolidate?** This is what builders miss most:
+  - A new helper has taken over its old callers, and the copies are gone.
+  - A new option reaches every flow that should have it. Grep for the flows yourself.
+  - What was replaced is deleted, along with its flag, mocks, and tests.
+  - No function or file grew a second job. A long one is a finding unless it's one flat list or one responsibility.
+- **Would a person want to maintain it?** Apply [code.md](code.md): simplest thing that works, steps you can follow, no layers or options for later, nothing squeezed to fit a limit.
+- **Was it tested first?** `Check:` shows red then green for logic, and the tests assert behavior.
+- **Do you accept the builder's answers?** Each `Choices:` line and each answer in Ready for review is accepted, or it's a finding. "Looks fine" isn't an answer.
 
 ## 3. Route each finding
 
-Append `### Review 1 · <date>`, one finding per line, most severe first, each ending in exactly one route (the Docs check rejects anything else). Checked non-defects are not `- ` finding bullets—never invent `→ no change` (use a plain prose line outside bullet items if worth noting).
-
+```markdown
+### Review · 2026-11-14
+By: fresh subagent
+- `src/staff/refund.tsx` `RefundForm` — a 422 leaves the button spinning — show the error → P07-T05
+- `src/payments/refunds.ts` `fmtRefund` — copies `formatMoney` — use the owner → fixed
+- no CSV export of refunds — new scope → backlog
 ```
-- `path` `symbol` — what is wrong — the fix → route
-```
 
-| Route | When | What you do |
+`By:` is `fresh subagent`, `fresh session`, or `waived by the user`. Then one finding per line, worst first, in 50 words or fewer, each with one route. With none, write `No findings.`
+
+| Route | For | What you do |
 | --- | --- | --- |
-| `fixed` | Trivial and design-free: a dead export, a rename, a stale comment, a missing assert for an obvious case | Fix it yourself, run the Fast check, and commit `P07 Review 1` with `Check:` |
-| `P07-T0N` | Anything else needed to make the approved requirements hold | Collect all of them into **one** new task, `P07-T0N Fix review findings`, whose `Done when:` points at this entry |
-| `backlog` | Unrelated to this phase's requirements, or new scope | Add a Backlog line, with a severity for a defect |
-| `user` | Fixing it would change approved scope, a contract, or a decision, or only the user can confirm it | Commit `P07 Review 1`, then ask the user before fixing or closing |
+| `fixed` | Trivial, with no design in it | Fix it in the review commit |
+| `P07-T05` | Whatever else the approved requirements or code.md need | Add **one** task for all of them, `Fix review findings` |
+| `backlog` | New scope, or not this phase's problem | Add the line now, with a severity if it's a defect |
+| `user` | It would change approved scope, a contract, or a decision | Ask, and wait. Log the answer as `### Decision · <date>` |
 
-- **The fix task** needs no new approval and no `Changed` entry. `Approved: … all` already covers it. If `Approved:` lists ranges, the `P07 Review 1` commit appends `; <date> T0N`.
-- **`fixed` items** are fixed in the `P07 Review 1` commit itself, before `P07-T0N` or Close.
-- **No findings:** write `No findings.`, commit `P07 Review 1`, and proceed straight to step 5 Close.
+Commit `P07 Review`. Then do the fix task yourself, bugs test first, and commit it as `P07-T05 Fix review findings`. The approval already covers it; if `Approved:` lists ranges, add T05 to it.
 
-## 4. Fix, then close
+## 4. Close
 
-- **If any finding is routed `→ user`:** stop after committing `P07 Review 1` and present the user questions. Once the user answers, record the resolution in a `### Changed · <date>` (if plan/scope/contract changed) or `### Decision · <date>` (if confirmed as-is) entry before Outcome, run `P07-T0N` if needed, and close.
-- **If `P07-T0N Fix review findings` was created (and no unresolved `→ user` findings):**
-  1. Implement every finding routed to `P07-T0N` right away in this session, adding a regression test for every behavioral finding.
-  2. Run the Full check, Auto acceptance, and Docs check (`0` new errors).
-  3. Tick `P07-T0N` and commit `P07-T0N Fix review findings` with `Check:` and `Choices:`.
-  4. Immediately proceed to step 5 Close. If blocked while fixing, resolve the blocker within `P07-T0N` (or escalate to the user if it needs a scope or contract change).
-- **Never append a second `Ready for review` and never run `Review 2`.**
+Make the records true, then commit `P07 Close`. If this phase pushed a record over its budget, the Docs check fails until you cut or split it.
 
-A `Kind: fix` plan follows the same single pass (`Review 1 → Fix if needed → Close`).
+1. **Specs:** `[checkout R6]` rewrites R6, and `[checkout new]` takes the next free number. Keep only rules someone could break without noticing; shapes, status codes, and copy live in contracts and tests. Split a rule past 60 words. A new flow diagram replaces the old one. A new area needs a new spec ([templates.md](templates.md)).
+2. **ARCHITECTURE:** modules, imports, and invariants as they are now. **TARGET:** delete what was built.
+3. **DECISIONS:** mark this phase's `accepted (P07)`. A superseded one shrinks to its heading, `— superseded by D031`.
+4. **AGENTS.md:** check the commands, and add a gotcha for each trap that cost a fix or a block. Remove what a check now catches. Detail about one folder goes in that folder's `AGENTS.md`.
+5. **ROADMAP:** set the phase to `done`. Move `Follow-up:` lines and backlog findings into the Backlog, drop what's obsolete, and update Next.
+6. **Manual steps:** run what you can. Each one left becomes a line in ROADMAP, and doesn't hold up `done`:
 
-## 5. Close
-
-1. **Specs:** fold each tagged C-item in, as built.
-   - `[slug Rn]` rewrites or deletes Rn.
-   - `[slug new]` adds a rule numbered one above the highest.
-   - Enforce splitting on **changed rules and touched areas**: if a rule you modify would pass ~60 words, split it into smaller rules now; if a spec you touch crosses ~1,200 words from this area's growth, split the touched sub-area out rather than punting it to Backlog (avoid unrelated rewrites of untouched specs).
-   - A flow diagram the phase drew replaces the old one rather than joining it.
-2. **ARCHITECTURE:** update module rows, new invariants (each with "enforced by"), boundaries, import direction, and glossary terms, as they exist now.
-3. **TARGET:** delete what this phase built, or move what is true to ARCHITECTURE or a spec. Delete ported rows.
-4. **DECISIONS:** set this phase's entries `accepted (P07)`. Supersede an entry with a link; never rewrite one.
-5. **AGENTS.md:**
-   - verify the commands;
-   - keep "Where things live" bullets concise (one concern per line, ≤ 35 words each);
-   - add new exemplars to Patterns (prune superseded ones to stay near ~6);
-   - add a Gotcha for each mistake that cost a fix or a block (specific traps only; retire ones now enforced by checks/tests to stay near ~8);
-   - delete "When you change" lines a check now enforces, and move long CLI flag tables to `--help` or `docs/ops/`;
-   - keep it to 700 words.
-6. **Backlog:** add every `Follow-up:` and backlog-routed finding that isn't there yet, drop what is done or obsolete, and keep it grouped by area.
-7. **ROADMAP:**
-   - Set `done` only when there are no pending Manual checks (neither `pending:` alone nor `passed: … pending: …`), or they all passed or were waived; otherwise `built`.
-   - Refresh the Next outlines this phase unblocks.
-   - When the phase finishes a milestone, ask the user to run its exit test, then record `Exit result:`.
-8. **Log:** append `### Outcome · <date>`:
-
+   ```markdown
+   ## To check
+   - [ ] P07: refund half an order on the provider's test account → its dashboard shows it
    ```
-   Delivered: <40 words or fewer>.
+
+7. **Log the outcome,** leaving out lines with nothing to say:
+
+   ```markdown
+   ### Outcome · 2026-11-15
+   Delivered: staff refunds, full and partial.
    Specs: checkout R6 changed, R9 added.
-   Fix: P07-T04
-   Manual: none | passed | pending: <which> | waived by the user: <which>
-   Backlog: +N
+   Manual: none | passed | 1 to check
    ```
 
-   Leave out lines with nothing to say.
-9. **Commit.** Run the Docs check and commit everything as `P07 Close`, with `Check:`.
-10. **Later manual results:** when pending manual checks pass or are waived, append `### Manual · <date>`, set the phase `done`, and commit `P07 Done` (older `built` phases can be batch-closed the same way). Never edit the Outcome.
+Then tell the user what they can do now, and what is left to check. If the phase was on a branch, merge without squashing, so the trail survives.
 
-If the phase ran on its own branch, merge it without squashing, so the trailers survive, then remove its worktree.
+## Later
 
-## Blocks, checkpoints, and spikes
+- **The user reports a check:** delete its line in a `chore:` commit whose `Check:` gives the result. If it failed, it's a bug.
+- **A milestone is finished** when its phases have no lines left under `## To check` and its exit test passes. Then record `Exit result: passed <date>`.
 
-- **Blocked:** answer by editing the plan, append `### P07-T03 · cleared · <date>` with the resolution, and commit `P07 Clear T03`.
-  - If the answer changes approved scope, ask the user first and add a `Changed` entry.
-  - If the builder could have decided it alone, say so.
-- **Checkpoint:** review that task's commit against step 2, then append `cleared` or route findings as in step 3. The user may clear one themselves; record "cleared by the user".
-- **Spike outside its rule:** update the plan, add a `Changed` entry (with approval if scope changed), then `cleared`.
+## Blocks and checkpoints
+
+- **Blocked:** update the plan with the answer, log `### P07-T03 · cleared · <date>`, and commit `P07 Clear T03`. If the answer changes what was approved, ask the user first.
+- **Checkpoint:** review that one commit as above, then log `cleared`. Write anything to change in that entry; the next task starts with it.

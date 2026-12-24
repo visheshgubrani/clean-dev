@@ -1,6 +1,6 @@
 # P05 Late check-in calendar fix
 
-Format: 5
+Format: 6
 Kind: fix
 Approved: pending
 Depends on: P02

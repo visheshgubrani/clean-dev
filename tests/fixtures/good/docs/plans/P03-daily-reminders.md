@@ -1,11 +1,11 @@
 # P03 Daily reminders
 
-Format: 5
+Format: 6
 Kind: feature
 Approved: 2026-10-30 T01–T02
 Depends on: P02
 Touches: `src/reminders.ts` (new), `src/routes.ts`, `src/db/`
-Read: streaks, D002, I01
+Read: streaks R1 R2, D002, I01
 
 ## Goal
 The user sets a daily reminder time per habit and sees a banner when it is due and the habit isn't checked in.

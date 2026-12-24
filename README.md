@@ -1,179 +1,102 @@
 # Clean Dev
 
-A lean agent skill for building applications in small approved steps, with engineering records that stay true. A planner decides what must hold, a builder decides how, and a fresh reviewer reads the real diff once, executes any consolidated fix task, and closes directly. Two scripts check what prose can't enforce.
+An agent skill for building software that people can still maintain when agents write the code. It works in small approved steps, tests first, finds the cause of a bug before fixing it, and keeps the code simple. Git and a few short records say why everything is the way it is.
 
-- **Foundations once.** Constraints and stack decisions with their tradeoffs; an as-built architecture with an enforced import direction; living specs per area; one owner per concern; and, for rewrites, a target design that shrinks as phases build it. Plans cite these records instead of copying them.
-- **Three lanes, sized to the work.**
-  - *Direct change:* one commit.
-  - *Fix plan:* 3 tasks or fewer.
-  - *Phase:* one demoable outcome.
-
-  Research plans cover experiments whose result decides what to build. Milestones group phases behind an exit test.
-- **Plans state the change, not the code.** Requirements are tagged against spec rules, contracts are exact only where a seam changes, and choices carry the alternative they rejected. The budgets are in words.
-- **Git is the audit trail.** Each task is one commit whose trailers record the check that ran, the builder's choices, and follow-ups. The plan's append-only Log holds only what git can't.
-- **Independent review, once.** After `Ready for review`, a fresh reviewer reruns the checks, fixes trivial findings inline, executes at most one consolidated fix task with automated verification, and closes the phase directly—no `review → fix → review` loop.
-- **Hard on integrity, flexible on judgment.**
-  - *Errors:* missing records, bad IDs or routes, reviews that aren't independent, edited Logs.
-  - *Warnings:* budgets, diff size, growing files, duplicate helpers. The agent fixes each one or answers it in one line.
-  - *Free:* everything inside an approved plan is the builder's call.
+- **Test first where it counts.** Rules, calculations, state changes, APIs, and every bug start with a test that fails. The commit records red, then green.
+- **Simple, then consolidated.** Structure is added when something needs it today. Each task ends by moving old callers and deleting what it replaced, so the code doesn't collect copies.
+- **Root causes.** Reproduce the bug, trace it to the first wrong value, prove the theory, then fix. After three failed theories the agent stops and tells you what it ruled out.
+- **Small context.** Each kind of work loads under 3,000 words of skill. Plans point at single rules, not whole documents, and records can't grow past their budgets unnoticed.
+- **An audit trail you can read.** One commit per task, with the check that ran and the choices made. A reviewer who didn't build it reads the diff once.
 
 ## Install
 
-Install with [Vercel's Skills CLI](https://github.com/vercel-labs/skills):
+With [Vercel's Skills CLI](https://github.com/vercel-labs/skills):
 
 ```bash
 npx skills add visheshgubrani/clean-dev --skill clean-dev -g
 ```
 
-The CLI lets you choose your coding agents, and links one shared install into each of them. Omit `-g` to install only in the current project. The scripts need Python 3.9+ and git, and no packages.
+It links one shared install into the coding agents you choose. Leave out `-g` to install it in one project. The scripts need Python 3.9+ and git, and nothing else.
 
-## The loop
+## How work flows
+
+| Lane | For | What happens |
+| --- | --- | --- |
+| Direct | One small change or a bug with a clear cause | Test, fix, one commit |
+| Fix | A contract change, or a cause that needs a real search | A short plan, your approval, a review |
+| Phase | One outcome you could demo | A plan of about 500 words, your approval, a commit per task, a review |
 
 ```mermaid
-flowchart TD
-  P[Plan] --> A{User approval}
-  A -->|Approved| B[Build immediately]
-  B --> T[Implement, test and commit each task]
-  T --> R[Ready for review]
-  R --> V[Fresh reviewer · Review 1]
-  V -->|Clean or trivial fixes| C[Close]
-  V -->|Actionable findings| F[One fix task]
-  V -->|Decision required| U[User decision]
-  U -->|Fix required| F
-  U -->|Resolved| C
-  F --> Q[Regression tests and acceptance checks]
-  Q -->|Pass| C
-  Q -->|Blocked| D[Resolve blocker within existing task]
-  D --> F
-  C --> M{Manual checks pending?}
-  M -->|Yes| H[built]
-  M -->|No| E[done]
-  H -->|Passed or waived| E
+flowchart LR
+  P[Plan] --> A{You approve} --> B[Build: a commit per task] --> R[Fresh reviewer]
+  R -->|findings| F[One fix task] --> C[Close]
+  R -->|clean| C
+  R -->|needs a decision| U[You] --> F
 ```
 
-| Step | Model | Prompt |
-| --- | --- | --- |
-| Plan | strong | `Use $clean-dev to plan the next phase: <what you want>.` |
-| Approve & build | you → builder | `Approve P07.`, `Approve P07 T01–T04.`, or `Approve milestone 3.` (commits `P07 Approve` and starts building immediately) |
-| Review, fix & close | strong, fresh subagent or session | Auto-spawned by builder after `Ready for review`, or `Use $clean-dev to review P07.` (runs `Review 1`, executes the single fix task if needed, and closes) |
+Each task goes the same way: understand the code, make room if it won't fit cleanly, write a failing test, make it pass, tidy, commit.
 
-**Milestone approval** is for long agentic runs. The agent plans, builds, reviews (with a fresh subagent) and closes each phase of the milestone in turn. It stops on:
-- a block;
-- an unsettled contract, schema, dependency, or service;
-- a finding that needs you;
-- manual checks;
-- the milestone's exit test.
+| To… | Say |
+| --- | --- |
+| Start an app | `Use $clean-dev to start <idea>. Write the foundations and plan P01.` |
+| Plan the next thing | `Use $clean-dev to plan <what you want>.` |
+| Approve and build | `Build P07`, `build P07 T01–T04`, or `approve milestone 3` for a longer run |
+| Fix a bug | `Use $clean-dev to fix <symptom>.` |
+| Answer a question with data | `Use $clean-dev to plan a study: <question>.` |
+| Rewrite an app | `Use $clean-dev to rewrite <old repo> as <new repo>.` |
+| Bring in an existing repo | `Use $clean-dev to adopt this repo.` |
 
-Other entry points:
+The builder hands each finished phase to a fresh subagent for review. Checks only you can do wait on a list in ROADMAP, and a milestone can't pass until its list is empty.
 
-- **New app:** `Use $clean-dev to start <app idea>. Write the foundations and plan P01.`
-- **Rewrite:** `Use $clean-dev to rewrite <old repo> as <new repo>.` This writes TARGET.md with a porting table, and the first phase.
-- **Existing repo:** `Use $clean-dev to adopt this repo.` This archives old phase docs, folds gap lists into the Backlog, and writes the foundation records.
-- **Bug:** `Use $clean-dev to fix <symptom>.` A clear cause with no contract, schema, or dependency change is a direct commit; anything else is a fix plan.
-- **Experiment:** `Use $clean-dev to plan a study: <question>.` This is a research plan with a decision rule and a holdout used once.
-
-## Project records
+## The records
 
 | Record | Holds |
 | --- | --- |
-| `AGENTS.md` | Commands, one owner per concern, Patterns, "When you change", Gotchas, rules, and the Workflow block every session follows. 700 words or fewer, never status. |
-| `docs/ARCHITECTURE.md` | Structure as built: context diagram, modules, import direction and its check, invariants (`I01…`), boundaries, glossary. |
-| `docs/specs/<area>.md` | What one area does now: rules (`R1…`, 60 words or fewer each), one diagram per flow, pointers to contract files. |
-| `docs/TARGET.md` | For rewrites: the intended design not yet built. Each close deletes what it built. |
-| `docs/DECISIONS.md` | Lasting choices (`D001…`), each with the rejected alternative and a measured "revisit when". |
-| `docs/ROADMAP.md` | Goal, constraints, milestones with exit tests, the phase table (the **only** place for status), unnumbered Next outlines, and the Backlog. |
-| `docs/plans/P07-slug.md` | Goal, requirements, seams, tasks, acceptance, and an append-only Log. |
-| `docs/ops/`, `docs/reports/` | Runbooks, and write-once reports: bug hunts, audits, incidents, studies. |
-| git | One commit per task: `P07-T03 <title>`, with `Check:`, `Choices:`, and `Follow-up:` trailers. |
+| `AGENTS.md` | Commands, rules, and gotchas. 500 words, because every session loads it. A folder with its own rules can have its own. |
+| `docs/ROADMAP.md` | Goal, constraints, phases and their status, checks for you, and the only list of open work |
+| `docs/ARCHITECTURE.md` | The code as built: modules, import direction, invariants |
+| `docs/specs/<area>.md` | The current rules of one area |
+| `docs/DECISIONS.md` | Lasting choices, and what was rejected |
+| `docs/plans/P07-slug.md` | Requirements, tasks, acceptance, and an append-only Log |
+| `docs/TARGET.md` | For rewrites: the design not built yet |
 
-**IDs.** `P07` is a phase, numbered when its plan is written. `P07-T03` is a task (one commit; never decimal or lettered). `C1` is a plan requirement, `checkout R6` a spec rule, `D014` a decision, and `I05` an invariant. IDs never go in code. Status goes `planned → approved → built → done`, plus `dropped`.
-
-## Scripts
+## The scripts
 
 ```bash
-python3 <path-to-skill>/scripts/check_docs.py <project-root>   # lint the records; exit 1 on errors
-python3 <path-to-skill>/scripts/phase_diff.py P07 [root]       # builder pre-flight and reviewer report
+python3 <skill>/scripts/check_docs.py [root] [--all]
+python3 <skill>/scripts/phase_diff.py P07 [root] [--staged]
 ```
 
-**`check_docs.py`** errors on integrity problems:
-- missing records or the AGENTS.md Workflow block;
-- bad phase or task IDs, and decimal or lettered tasks;
-- approval, status, and Log contradictions;
-- review lines without exactly one valid route, or routing to multiple fix tasks;
-- unresolved `→ user` findings or missing `Outcome` before closing;
-- a phase marked done while its manual checks are pending (including partial `passed: … pending: …`);
-- citations of rules, decisions, or invariants that don't exist;
-- missing code paths;
-- TARGET sections for phases already built.
+**`check_docs.py`** lints the records. Errors are broken facts: a citation of a rule that doesn't exist, a phase marked done with open tasks, a review that doesn't say who did it, or an oversized record that grew since the last phase closed. Everything else is a warning to fix or answer. Old warnings are only counted, so new ones stand out.
 
-It warns on what needs a decision:
-- word budgets for plans (> 12 requirements, > 1,000 words), requirement/task sizes, specs, rules, AGENTS.md (wordy owner bullets, > 10 patterns/gotchas, hardcoded home paths), ARCHITECTURE, decisions, and Log entries;
-- empty placeholder specs with 0 rules;
-- multiple `Review` or `Ready for review` entries on active Format 5 plans;
-- owner lists that became module indexes;
-- numbered phases with no plan;
-- later milestones started before an earlier exit;
-- decisions proposed for unplanned phases;
-- stray gap or TODO lists;
-- plan IDs in source (scanning real source files like `Clock.kt`, skipping only actual lockfiles).
-- Closed plans (`built`, `done`, `dropped`) skip noisy style warnings while keeping all integrity errors.
+**`phase_diff.py`** reads a phase from git and flags what reviews usually find: helpers that already exist (even renamed), long functions and parameter lists, logic with no test, work without approval, and debug code. `--staged` checks the last task before it's committed.
 
-**`phase_diff.py`** prints the phase's BASE commit and flags:
-- who wrote what: pre-task implementation commits (expanding `BASE` to catch them), missing standalone `Approve` commits, task commits that tick another task or reopen an earlier one, task commits that write the reviewer's or planner's entries or records, edits to the append-only Log (ignoring blank-line formatting diffs), a plan committed already approved, and a review that shares a commit with Ready for review;
-- task and phase diffs past 600 and 3,000 non-test lines;
-- files that grew past 400 lines;
-- new names and new function bodies (including Kotlin `=` expression and `{}` bodies) that duplicate existing code at the phase's ending revision, so a helper renamed from `hash` to `tokenHash` still matches;
-- debug statements and IDs in code;
-- non-test files outside `Touches:`;
-- duplicate task IDs and task commits that don't match the plan;
-- `Follow-up:` trailers.
+Both only read your project.
 
-Tests: `python3 -m unittest discover -s tests`.
+## What v6 changes, and why
 
-## What v5 fixes
+v4 and v5 built three real apps: 79 plans and 525 task commits. An audit of their history and code showed where the skill fell short.
 
-v4 ran a full app rewrite (12 plans, 79 tasks) and the later phases of a second app. Audits of both repos found the same failures again and again. In nearly every case the rule existed as prose and nothing checked it.
-
-| Failure in v4 | What v5 does |
+| What happened | What v6 does |
 | --- | --- |
-| Plans met the 200-line cap with 900-character lines, at 1,450–2,300 words each. Specs grew a 2,288-character rule. | Word budgets, as flags to decide on |
-| Reviews ran in the building session: task, Ready, Review, and Close in the same minute. A later review found 14 bugs, including a leaked password. Builders wrote their own `cleared` entries. | Ownership and timing checks in the Phase diff. A fresh subagent counts as an independent reviewer. |
-| One repo never adopted the record layout, because its AGENTS.md defined another process, and nothing noticed. | Every session starts with the Docs check. A required Workflow block in AGENTS.md governs even sessions that never load the skill. |
-| After launch, agents dropped the workflow (phase-ID commits fell from 71% to 11%) and invented gap lists and decision logs. | A fix lane, the Backlog as the only list of open work, and homes for runbooks and reports |
-| Experiment results leaked into `Check:` trailers. A rewrite's target doc never shrank. Inserted phases got out-of-order numbers. | Research plans with `result` entries; TARGET.md, checked against what is built; phases numbered at plan time |
-| Duplicate helpers hid under new names (a sha256 helper ×7), and file-size flags were ignored as noise. | Body-similarity detection, and flags for file growth instead of size |
+| Every diff was tidy, but nobody consolidated: the same flow existed three or four times | A make-room step before each task and a tidy step after it; the review asks about it first |
+| One function reached 407 lines, one reasonable branch at a time | The Phase diff measures functions and parameters, not only files |
+| 8 of 525 task commits mentioned a failing test | A red-green loop, with both recorded in `Check:` |
+| Most `fix:` commits never said what the cause was | A short bug guide, and a required `Cause:` line |
+| One `AGENTS.md` grew from 617 to 2,769 words | Records over budget can't grow; folders can have their own file |
+| Three phases in a row were self-reviewed or waived, with no findings | Every review says who did it, and self-review isn't an option |
+| Most phases never reached "done", waiting on manual checks | Those checks moved to one list, and phases close |
 
-## Upgrading from v4
+The skill itself went from 11,900 words to under 8,000.
 
-1. Closed plans stay as history.
-2. An in-flight Format 4 plan finishes under v4 rules.
-3. Write the next plan as Format 5.
-4. Replace the Workflow section of AGENTS.md with the v5 block (templates.md).
-5. Move unplanned ROADMAP rows into `## Next` without numbers.
-6. Rename a target design doc to `docs/TARGET.md`, and delete what is built.
-7. Fold gap lists into the Backlog.
-8. Run the Docs check, and fix what it flags in the records you touch.
+**Upgrading from v5:** replace the Workflow section of your `AGENTS.md`, and carry on. Old plans stay as history. The details are in [foundations.md](skills/clean-dev/references/foundations.md).
 
-See [foundations.md](skills/clean-dev/references/foundations.md) "Upgrading from v4". Repos on v1–v3, or with ad-hoc docs, run `Use $clean-dev to adopt this repo.`
+## Working on the skill
 
-## What's in the skill
+- **Tests:** `python3 -m unittest discover -s tests`. They also hold the skill to its own word budgets and function limits.
+- **Evals:** [evals/](evals/README.md) has five small tasks for comparing two versions of the skill.
 
-| File | Read by |
-| --- | --- |
-| [SKILL.md](skills/clean-dev/SKILL.md) | every mode: lanes, records, ownership, IDs, approval, risk checklist, lean-code rules |
-| [building.md](skills/clean-dev/references/building.md) | builder |
-| [planning.md](skills/clean-dev/references/planning.md) | planner |
-| [review.md](skills/clean-dev/references/review.md) | reviewer |
-| [foundations.md](skills/clean-dev/references/foundations.md) | new apps, rewrites, adoption, upgrades |
-| [templates.md](skills/clean-dev/references/templates.md) | planner and reviewer when writing records |
-| [plan-example.md](skills/clean-dev/references/plan-example.md) | planner: a phase from spec to close, and a fix plan |
-| [lean-code.md](skills/clean-dev/references/lean-code.md) | reviewer, and anyone who needs the long form of the rules |
-
-Each mode loads SKILL.md plus only its own files.
-
-## Contribute
-
-Open an issue or pull request with a concrete example of where the workflow breaks down or adds overhead. Keep changes concise, and test them against a realistic task.
+Issues and pull requests are welcome, ideally with an example of where the workflow got in the way.
 
 ## License
 

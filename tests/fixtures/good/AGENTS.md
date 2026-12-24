@@ -35,10 +35,12 @@ Copy the shape of these files; extend them instead of starting a parallel style.
 - Invariants: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#invariants).
 
 ## Workflow
-Every change follows the clean-dev skill (`~/.agents/skills/clean-dev`); load it before you plan, build, or review.
-- Direct change (asked for, clear cause, no contract, schema, dependency, or architecture change): one `fix: …` or `chore: …` commit with a `Check:` trailer.
-- Anything else is a plan in `docs/plans/`, approved before it is built and reviewed by a session that didn't build it.
-- Commit each task as `P07-T03 <task title>`, with `Check:`, `Choices:`, and `Follow-up:` together in the last paragraph.
-- Status lives only in [docs/ROADMAP.md](docs/ROADMAP.md), and deferred work only in its Backlog.
-- Never put plan, task, decision, or finding IDs in code, tests, or config.
+Every change follows the clean-dev skill (`~/.agents/skills/clean-dev`). Load it before you plan, build, fix, or review.
+- Read the code and its callers first. Write the test first for logic and every bug.
+- Find a bug's cause before you fix it, and give it as `Cause:` in the `fix:` commit.
+- A small change with no contract, schema, dependency, or architecture change is one `fix: …` or `chore: …` commit. Anything else is a plan in `docs/plans/`, approved before it's built, and reviewed by a session that didn't build it.
+- Every commit has a `Check:` line with the command you ran and its result.
+- When you replace code, move its callers and delete it in the same commit.
+- Status lives only in `docs/ROADMAP.md`, and open work only in its Backlog. No plan or decision IDs in code.
+- A folder may have its own `AGENTS.md`; read it before changing files there.
 - Run the Docs check before you finish.
