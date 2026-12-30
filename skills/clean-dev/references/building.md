@@ -21,14 +21,14 @@ The plan says what must hold: requirements, contracts at the seams, and when eac
 5. **Tidy.** Reread the diff. Move the old callers, and delete what this replaces.
 6. **Commit.** Run the Fast check, tick the box, update the docs you made stale, stage the files by name, and commit with the task line as the subject. Continue with the next approved task.
 
-- **After a `Checkpoint:` task,** commit it, report, and stop.
+- **After a `Checkpoint:` task,** commit it, push, report, and stop.
 - **A spike or experiment** applies the plan's decision rule. Log a `result` with the numbers that decided it, and link the report in `docs/reports/`. Outside the rule, block.
 - **A slow check** (past ~10 minutes): time it on a slice, tell the user the estimate, run it in the background, and work on something that doesn't depend on it.
 - **What you notice outside the phase** goes in `Follow-up:`, not in the diff.
 
 ## Block when the plan would have to change
 
-Log it, leave the box unticked, commit `P07 Blocked on T03`, and stop when:
+Log it, leave the box unticked, commit `P07 Blocked on T03`, push, and stop when:
 
 - an approved requirement, contract, decision, or invariant would have to change, or two contradict each other;
 - it needs a dependency or service the plan doesn't approve;
@@ -55,7 +55,7 @@ Before you commit the last planned task:
 
 1. Run the Full check and the Auto acceptance. Run any Manual step you can do yourself with a browser, emulator, or CLI.
 2. Stage the task and run the Phase diff with `--staged`. Fix each flag, or answer it in one line that gives the reason ("one table of cases", not "looks fine").
-3. Log the result, stage it, run the Docs check, and commit all of it as that task:
+3. Log the result, stage it, run the Docs check, commit all of it as that task, and push:
 
    ```markdown
    ### Ready for review · 2026-11-14
@@ -65,4 +65,4 @@ Before you commit the last planned task:
 
 4. **Hand it to a reviewer who didn't build it.** Start a fresh subagent with only `Use $clean-dev to review P07.`, so it judges the diff and not your reasoning. If you can't start one, give the user that line. Never review your own work.
 
-If only part of the plan was approved, stop at the end of the range and ask for the next one instead.
+If only part of the plan was approved, push, stop at the end of the range, and ask for the next one instead.

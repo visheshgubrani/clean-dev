@@ -12,9 +12,9 @@ Until the plan is approved you may read, reproduce, measure, and write records. 
 4. **Write the plan** with `Approved: pending`. Give it the next P-number and a `planned` row in ROADMAP, and remove its outline from Next.
 5. **Walk the risk list** below, and state each item that applies as a requirement.
 6. **Check it:** the Docs check shows no errors, and every owner and symbol you name was found with `grep` or is marked `(new)`.
-7. **Commit `P07 Plan`,** with one line in the body for each warning you left. Present the plan and the choices that need the user, and ask for approval.
+7. **Commit `P07 Plan`, open a draft PR.** With a remote, branch `p07-<slug>` off the default branch (or stay on a feature branch), commit with one body line per warning, push `-u`, and run `gh pr create --draft` if no PR exists. Present the plan, PR link, and choices; ask for approval.
 
-On a yes, start building in the same turn ([building.md](building.md)), unless the user wants to build later: then commit `P07 Approve`.
+On a yes, start building in the same turn ([building.md](building.md)), unless the user wants to build later: then commit `P07 Approve` and push.
 
 ## Size
 
@@ -141,4 +141,4 @@ The full write-up goes in `docs/reports/`, with the verdict and a link in the Lo
 
 ## After approval
 
-New scope, or a change to an approved requirement, contract, or decision, needs a new yes. Edit the plan, log `### Changed · <date>` with what changed and who approved it, and commit `P07 Changed`. To answer a blocked task, see [review.md](review.md).
+New scope, or a change to an approved requirement, contract, or decision, needs a new yes. Edit the plan, log `### Changed · <date>` with what changed and who approved it, commit `P07 Changed`, and push. To answer a blocked task, see [review.md](review.md).

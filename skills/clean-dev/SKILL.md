@@ -1,6 +1,8 @@
 ---
 name: clean-dev
 description: "Plan, build, fix, and review software in small approved steps: test first, simplest code that works, bugs fixed at their root cause, and lean records that scripts keep honest. A planner writes requirements and seams; a builder commits one task at a time with its check and choices; a reviewer who didn't build it reads the diff once and closes it into living specs. Use to start, rewrite, adopt, continue, or upgrade an app; plan, approve, build, review, or close a phase, fix, or experiment; fix a bug or make a small change in a repo whose AGENTS.md names clean-dev; or write its specs, architecture, roadmap, or decisions."
+license: MIT
+compatibility: "Requires git and Python 3.9+; GitHub CLI (gh) optional for pull requests."
 ---
 
 # Clean Dev
@@ -16,13 +18,14 @@ Agents write the code now, and people still have to live in it. So work in small
 
 ## Start every session
 
-1. Run the Docs check: `python3 <this skill>/scripts/check_docs.py .`. If there is no ROADMAP, or AGENTS.md has no Workflow block, offer adoption ([foundations.md](references/foundations.md)) first.
-2. Fix errors. For each warning, fix it or say in one line why not. Never squeeze text or code to fit a limit: cut it or split it.
-3. Pick the lane, then read only that row's files.
+1. With a remote and clean tree, `git fetch` (`git pull --ff-only` if behind; stop if diverged), then switch to the phase branch if resuming.
+2. Run the Docs check: `python3 <this skill>/scripts/check_docs.py .`. If there is no ROADMAP, or AGENTS.md has no Workflow block, offer adoption ([foundations.md](references/foundations.md)) first.
+3. Fix errors. For each warning, fix it or say in one line why not. Never squeeze text or code to fit a limit: cut it or split it.
+4. Pick the lane, then read only that row's files.
 
 | Lane | When | What it takes |
 | --- | --- | --- |
-| Direct | Asked for, one commit, cause known or quickly found; no public contract, stored format, dependency, or architecture change | Test first, update the docs it makes stale, run the Fast check, commit `fix: …` or `chore: …` |
+| Direct | Asked for, one commit, cause known or quickly found; no public contract, stored format, dependency, or architecture change | Test first, update the docs it makes stale, run the Fast check, commit `fix: …` or `chore: …`, and push |
 | Fix | Small, but it changes a contract, needs several commits, or its cause needs a real search | A `Kind: fix` plan: 3 tasks and 400 words at most |
 | Phase | One outcome you could demo | A plan of about 500 words and 8 tasks at most |
 
@@ -68,7 +71,7 @@ An experiment that decides what to build is a `Kind: research` plan.
 ## Approval
 
 - **Explicit:** "build P07" approves that plan as written; "build me an app" approves nothing yet.
-- **Recorded** on the plan's `Approved:` line and as `approved` in ROADMAP. The first build commit carries both. If you were asked only to approve, commit `P07 Approve` and stop.
+- **Recorded** on the plan's `Approved:` line and as `approved` in ROADMAP. The first build commit carries both. If you were asked only to approve, commit `P07 Approve`, push, and stop.
 - **Covers** what the plan says and the one review fix task. A new task, or a change to an approved requirement, contract, decision, or invariant, needs a new yes.
 - **A milestone** ("approve milestone 3"): plan, build, review, and close its phases in turn. Stop for a block, a `→ user` finding, a contract or dependency no record settles, or the exit test.
 
@@ -85,6 +88,10 @@ Follow-up: `src/admin/format.ts` has a second cents formatter
 ```
 
 Every commit needs `Check:`, the command and its result (or `not run — <reason>`), and every `fix:` needs `Cause:`. Leave out keys with nothing to say. Trailers, with any `Co-Authored-By:`, stay together in the last paragraph.
+
+## Sync and PRs
+
+With a remote (unless told not to push), push at every handoff: Plan, Approve, Direct, Checkpoint, Blocked, range end, Ready, Review, Close. On protected branches, use a PR. Never force-push or auto-merge; skip PR commands without `gh`.
 
 ## Always
 
