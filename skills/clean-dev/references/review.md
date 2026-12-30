@@ -40,7 +40,7 @@ By: fresh subagent
 | `fixed` | Trivial, with no design in it | Fix it in the review commit |
 | `P07-T05` | Whatever else the approved requirements or code.md need | Add **one** task for all of them, `Fix review findings` |
 | `backlog` | New scope, or not this phase's problem | Add the line now, with a severity if it's a defect |
-| `user` | It would change approved scope, a contract, or a decision | Ask, and wait. Log the answer as `### Decision · <date>` |
+| `user` | It would change approved scope, a contract, or a decision | Ask, push, and wait. Log the answer as `### Decision · <date>` |
 
 Commit `P07 Review`. Then do the fix task yourself, bugs test first, and commit it as `P07-T05 Fix review findings`. The approval already covers it; if `Approved:` lists ranges, add T05 to it.
 
@@ -69,11 +69,11 @@ Make the records true, then commit `P07 Close`. If this phase pushed a record ov
    Manual: none | passed | 1 to check
    ```
 
-Then tell the user what they can do now, and what is left to check. If the phase was on a branch, merge without squashing, so the trail survives.
+Push `P07 Close`; run `gh pr ready` (or open a PR). Share what works, the PR link, and checks left. Merge without squashing so `P07 Close` and task commits survive.
 
 ## Later
 
-- **The user reports a check:** delete its line in a `chore:` commit whose `Check:` gives the result. If it failed, it's a bug.
+- **The user reports a check:** delete its line in a `chore:` commit whose `Check:` gives the result, and push. If it failed, it's a bug.
 - **A milestone is finished** when its phases have no lines left under `## To check` and its exit test passes. Then record `Exit result: passed <date>`.
 
 ## Blocks and checkpoints

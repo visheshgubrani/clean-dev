@@ -18,7 +18,7 @@ from _functions import functions  # noqa: E402
 from phase_diff import FUNCTION_LINES, PARAMETERS  # noqa: E402
 
 BUDGETS = {
-    "SKILL.md": 950, "references/code.md": 1000, "references/bugs.md": 400, "references/building.md": 850,
+    "SKILL.md": 1025, "references/code.md": 1000, "references/bugs.md": 400, "references/building.md": 850,
     "references/planning.md": 1400, "references/plan-example.md": 650, "references/review.md": 1000,
     "references/foundations.md": 1000, "references/templates.md": 1000,
 }

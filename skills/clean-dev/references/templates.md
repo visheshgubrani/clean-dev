@@ -46,6 +46,7 @@ Every change follows the clean-dev skill (`~/.agents/skills/clean-dev`). Load it
 - When you replace code, move its callers and delete it in the same commit.
 - Status lives only in `docs/ROADMAP.md`, and open work only in its Backlog. No plan or decision IDs in code.
 - A folder may have its own `AGENTS.md`; read it before changing files there.
+- With a remote: sync first, draft PR per plan, push at handoffs.
 - Run the Docs check before you finish.
 ```
 

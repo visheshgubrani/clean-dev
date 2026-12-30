@@ -46,7 +46,7 @@ Each task goes the same way: understand the code, make room if it won't fit clea
 | Rewrite an app | `Use $clean-dev to rewrite <old repo> as <new repo>.` |
 | Bring in an existing repo | `Use $clean-dev to adopt this repo.` |
 
-The builder hands each finished phase to a fresh subagent for review. Checks only you can do wait on a list in ROADMAP, and a milestone can't pass until its list is empty.
+The builder hands each finished phase to a fresh subagent for review. Checks only you can do wait on a list in ROADMAP, and a milestone can't pass until its list is empty. When a repo has a remote, each session syncs first, plans cut a branch (`p07-slug`) with a draft PR, handoffs push automatically, and Close marks the PR ready for a non-squash merge.
 
 ## The records
 
